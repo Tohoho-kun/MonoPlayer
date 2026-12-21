@@ -86,52 +86,6 @@ fun SpatialDepthStageCard(
             }
         }
 
-        // Output Stage Mode Selector: PURE_MONO vs NARROW_STEREO
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutputStageMode.entries.forEach { mode ->
-                val selected = config.stageMode == mode
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) AcousticPebbleColors.SurfaceContainerHigh else AcousticPebbleColors.SurfaceContainerLowest)
-                        .border(
-                            width = if (selected) 1.4.dp else 1.dp,
-                            color = if (selected) gold else AcousticPebbleColors.OutlineVariant,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clickable {
-                            onUpdateConfig(config.copy(stageMode = mode, presetName = "Custom"))
-                        }
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = mode.shortBadge,
-                        color = if (selected) gold else AcousticPebbleColors.OnSurfaceVariant,
-                        fontSize = 9.sp,
-                        fontFamily = PlusJakartaSansFamily,
-                        letterSpacing = 0.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (mode == OutputStageMode.PURE_MONO) "完全モノラル" else "ナローステレオ",
-                        color = AcousticPebbleColors.OnSurface,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (mode == OutputStageMode.PURE_MONO) "L=R同一・Z軸前後表現" else "低域モノ固定＋微細幅調整",
-                        color = AcousticPebbleColors.OnSurfaceVariant,
-                        fontSize = 10.sp
-                    )
-                }
-            }
-        }
-
         // Narrow Stereo Width Slider (visible when NARROW_STEREO is active)
         if (config.stageMode == OutputStageMode.NARROW_STEREO) {
             Column(

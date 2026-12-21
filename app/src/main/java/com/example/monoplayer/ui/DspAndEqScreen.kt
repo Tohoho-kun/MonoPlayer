@@ -8,7 +8,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -26,14 +25,14 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.monoplayer.dsp.DspStateHolder
-import com.example.monoplayer.dsp.MonoAlgorithm
+import com.example.monoplayer.dsp.OutputStageMode
 import com.example.monoplayer.dsp.TenBandEqualizer
 
 @Composable
 fun DspAndEqScreen(
     viewModel: MonoPlayerViewModel
 ) {
-    val activeAlgo by DspStateHolder.algoFlow.collectAsState()
+    val monoEnabled by DspStateHolder.monoEnabledFlow.collectAsState()
     val sparkleBlend by DspStateHolder.blendFlow.collectAsState()
     val crossoverHz by DspStateHolder.crossoverFlow.collectAsState()
     val preampDb by DspStateHolder.preampFlow.collectAsState()
@@ -56,7 +55,7 @@ fun DspAndEqScreen(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Section 1: High-Resolution Stereo-to-Mono Algorithm Cards (from dsp.html)
+        // Section 1: Simple Mono / Narrow Stereo Switcher
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -64,169 +63,172 @@ fun DspAndEqScreen(
                 .background(AcousticPebbleColors.SurfaceContainerLow)
                 .border(1.dp, AcousticPebbleColors.SurfaceContainerHigh, RoundedCornerShape(14.dp))
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
                         contentDescription = null,
-                        tint = AcousticPebbleColors.PrimaryContainer
+                        tint = if (monoEnabled) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant
                     )
-                    Text(
-                        text = "高音質モノラル化アルゴリズム選択 (リアルタイム切替)",
-                        color = AcousticPebbleColors.OnSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "モノラル化",
+                            color = AcousticPebbleColors.OnSurface,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (monoEnabled) "方式の変更は設定メニューから行えます" else "OFF: 通常ステレオで再生中",
+                            color = AcousticPebbleColors.OnSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
+                Switch(
+                    checked = monoEnabled,
+                    onCheckedChange = { DspStateHolder.setMonoEnabled(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AcousticPebbleColors.Primary,
+                        checkedTrackColor = AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.45f)
+                    )
+                )
             }
 
-            MonoAlgorithm.entries.forEach { algo ->
-                val isSelected = algo == activeAlgo
-                val borderColor = if (isSelected) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.SurfaceContainerHigh
-                val bgColor = if (isSelected) AcousticPebbleColors.SurfaceContainerHigh else AcousticPebbleColors.SurfaceContainerLowest
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(bgColor)
-                        .border(1.5.dp, borderColor, RoundedCornerShape(10.dp))
-                        .clickable { DspStateHolder.setMonoAlgorithm(algo) }
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            if (monoEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(
-                                        if (algo == MonoAlgorithm.NAIVE) AcousticPebbleColors.Error.copy(alpha = 0.2f)
-                                        else AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.2f)
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = algo.badge,
-                                    color = if (algo == MonoAlgorithm.NAIVE) AcousticPebbleColors.Error else AcousticPebbleColors.PrimaryContainer,
-                                    fontSize = 9.sp,
-                                    fontFamily = PlusJakartaSansFamily,
-                                    letterSpacing = 0.5.sp,
-                                    fontWeight = FontWeight.Bold
+                    val isMono = spatialConfig.stageMode == OutputStageMode.PURE_MONO
+                    val isNarrow = spatialConfig.stageMode == OutputStageMode.NARROW_STEREO
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isMono) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.SurfaceContainerLowest)
+                            .border(
+                                width = 1.dp,
+                                color = if (isMono) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                DspStateHolder.updateSpatialConfig(
+                                    spatialConfig.copy(stageMode = OutputStageMode.PURE_MONO, presetName = "Custom")
                                 )
                             }
-                            Text(
-                                text = algo.title,
-                                color = AcousticPebbleColors.OnSurface,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "選択中",
-                                tint = AcousticPebbleColors.PrimaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "モノラル",
+                            color = if (isMono) AcousticPebbleColors.OnPrimary else AcousticPebbleColors.OnSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
-                    Text(
-                        text = algo.description,
-                        color = AcousticPebbleColors.OnSurfaceVariant,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isNarrow) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.SurfaceContainerLowest)
+                            .border(
+                                width = 1.dp,
+                                color = if (isNarrow) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                DspStateHolder.updateSpatialConfig(
+                                    spatialConfig.copy(stageMode = OutputStageMode.NARROW_STEREO, presetName = "Custom")
+                                )
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "ナローステレオ",
+                            color = if (isNarrow) AcousticPebbleColors.OnPrimary else AcousticPebbleColors.OnSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
-                    Text(
-                        text = algo.formula,
-                        color = AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.85f),
-                        fontSize = 10.sp,
-                        fontFamily = PlusJakartaSansFamily,
-                        letterSpacing = 0.5.sp
+                // Sparkle Blend & Crossover Sliders
+                HorizontalDivider(color = AcousticPebbleColors.SurfaceContainerHigh, modifier = Modifier.padding(vertical = 2.dp))
+
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "高域保護・サイド注入量 (Sparkle Blend)",
+                            color = AcousticPebbleColors.OnSurface,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${sparkleBlend.toInt()}%",
+                            color = AcousticPebbleColors.PrimaryContainer,
+                            fontSize = 12.sp,
+                            fontFamily = PlusJakartaSansFamily,
+                            letterSpacing = 0.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = sparkleBlend,
+                        onValueChange = { DspStateHolder.setSparkleBlend(it) },
+                        valueRange = 0f..150f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AcousticPebbleColors.PrimaryContainer,
+                            activeTrackColor = AcousticPebbleColors.PrimaryContainer
+                        )
                     )
                 }
-            }
 
-            // Sparkle Blend & Crossover Sliders (directly from dsp.html)
-            HorizontalDivider(color = AcousticPebbleColors.SurfaceContainerHigh, modifier = Modifier.padding(vertical = 4.dp))
-
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "高域保護・サイド注入量 (Sparkle Blend)",
-                        color = AcousticPebbleColors.OnSurface,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "${sparkleBlend.toInt()}%",
-                        color = AcousticPebbleColors.PrimaryContainer,
-                        fontSize = 12.sp,
-                        fontFamily = PlusJakartaSansFamily,
-                        letterSpacing = 0.5.sp,
-                        fontWeight = FontWeight.Bold
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "対象クロスオーバー周波数 (High-Pass)",
+                            color = AcousticPebbleColors.OnSurface,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${crossoverHz.toInt()} Hz",
+                            color = AcousticPebbleColors.PrimaryContainer,
+                            fontSize = 12.sp,
+                            fontFamily = PlusJakartaSansFamily,
+                            letterSpacing = 0.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = crossoverHz,
+                        onValueChange = { DspStateHolder.setCrossoverFreq(it) },
+                        valueRange = 500f..6000f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AcousticPebbleColors.PrimaryContainer,
+                            activeTrackColor = AcousticPebbleColors.PrimaryContainer
+                        )
                     )
                 }
-                Slider(
-                    value = sparkleBlend,
-                    onValueChange = { DspStateHolder.setSparkleBlend(it) },
-                    valueRange = 0f..150f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AcousticPebbleColors.PrimaryContainer,
-                        activeTrackColor = AcousticPebbleColors.PrimaryContainer
-                    )
-                )
-            }
-
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "対象クロスオーバー周波数 (High-Pass)",
-                        color = AcousticPebbleColors.OnSurface,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "${crossoverHz.toInt()} Hz",
-                        color = AcousticPebbleColors.PrimaryContainer,
-                        fontSize = 12.sp,
-                        fontFamily = PlusJakartaSansFamily,
-                        letterSpacing = 0.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Slider(
-                    value = crossoverHz,
-                    onValueChange = { DspStateHolder.setCrossoverFreq(it) },
-                    valueRange = 500f..6000f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AcousticPebbleColors.PrimaryContainer,
-                        activeTrackColor = AcousticPebbleColors.PrimaryContainer
-                    )
-                )
             }
         }
 
@@ -370,7 +372,7 @@ fun DspAndEqScreen(
         CollapsibleDspGroup(
             title = "10バンド・グラフィックEQ",
             enabled = eqEnabled,
-            onToggle = { DspStateHolder.eqEnabled = it },
+            onToggle = { DspStateHolder.setEqualizerEnabled(it) },
             presetLabel = activePreset
         ) {
         Column(

@@ -36,20 +36,14 @@ import com.example.monoplayer.data.LibraryScanner
 import com.example.monoplayer.data.RepeatScopeMode
 import com.example.monoplayer.data.TrackItem
 import com.example.monoplayer.dsp.DspStateHolder
-import com.example.monoplayer.dsp.LoudnessMode
 import com.example.monoplayer.dsp.MonoDspAudioProcessor
-import com.example.monoplayer.dsp.VehicleSpeedTracker
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -60,7 +54,7 @@ import kotlinx.coroutines.launch
  *   sink detection so MonoPlayer wins Bluetooth auto-play priority and resumes the last played track.
  * - Injects [MonoDspAudioProcessor] directly into ExoPlayer's [DefaultAudioSink] pipeline.
  */
-@OptIn(UnstableApi::class, FlowPreview::class)
+@OptIn(UnstableApi::class)
 class MonoPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
@@ -70,7 +64,6 @@ class MonoPlaybackService : MediaSessionService() {
     private var flushStartMediaPosMs = 0L
     private var gaplessAccumulatedMs = 0L
 
-    private var speedTracker: VehicleSpeedTracker? = null
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var prefsRepo: AppPreferencesRepository
 
@@ -149,34 +142,7 @@ class MonoPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         prefsRepo = AppPreferencesRepository(this)
-        if (!DspStateHolder.isInitializedFromPrefs) {
-            DspStateHolder.crossfadeSec = prefsRepo.loadCrossfadeSeconds()
-            DspStateHolder.updateLoudnessConfig(prefsRepo.loadLoudnessConfig())
-            DspStateHolder.updateDynamicEqConfig(prefsRepo.loadDynamicEqConfig())
-            DspStateHolder.updateSpatialConfig(prefsRepo.loadSpatialConfig())
-            DspStateHolder.setManualSyncOffsetMs(prefsRepo.loadSyncOffsetMs())
-            DspStateHolder.isInitializedFromPrefs = true
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            DspStateHolder.loudnessConfigFlow.drop(1).debounce(500L).collect {
-                prefsRepo.saveLoudnessConfig(it)
-            }
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            DspStateHolder.dynamicEqConfigFlow.drop(1).debounce(300L).collect {
-                prefsRepo.saveDynamicEqConfig(it)
-            }
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            DspStateHolder.spatialConfigFlow.drop(1).debounce(300L).collect {
-                prefsRepo.saveSpatialConfig(it)
-            }
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            DspStateHolder.syncOffsetMsFlow.drop(1).debounce(300L).collect {
-                prefsRepo.saveSyncOffsetMs(it)
-            }
-        }
+        DspStateHolder.initializeFromPreferences(this)
 
         val dspProcessor = MonoDspAudioProcessor()
 
@@ -206,7 +172,6 @@ class MonoPlaybackService : MediaSessionService() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                evaluateSpeedTrackerState()
                 if (!isPlaying) {
                     prefsRepo.saveLastPlaybackPositionMs(exoPlayer.currentPosition.coerceAtLeast(0L))
                 }
@@ -304,18 +269,6 @@ class MonoPlaybackService : MediaSessionService() {
         mainHandler.post(syncClockRunnable)
 
         registerBluetoothAutoPlayMonitor()
-
-        speedTracker = VehicleSpeedTracker(this)
-        serviceScope.launch {
-            DspStateHolder.loudnessConfigFlow.collectLatest {
-                evaluateSpeedTrackerState()
-            }
-        }
-        serviceScope.launch {
-            DspStateHolder.speedTrackerReevalFlow.drop(1).collectLatest {
-                evaluateSpeedTrackerState()
-            }
-        }
     }
 
     private fun preloadPersistedQueueIntoPlayerIfIdle(exoPlayer: ExoPlayer) {
@@ -428,18 +381,6 @@ class MonoPlaybackService : MediaSessionService() {
         }, 450L)
     }
 
-    private fun evaluateSpeedTrackerState() {
-        val cfg = DspStateHolder.loudnessConfig
-        val shouldTrack = cfg.mode == LoudnessMode.NOISY_CAR &&
-                cfg.autoSpeedEnabled &&
-                (player?.isPlaying == true)
-        if (shouldTrack) {
-            speedTracker?.startTracking()
-        } else {
-            speedTracker?.stopTracking()
-        }
-    }
-
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -466,8 +407,6 @@ class MonoPlaybackService : MediaSessionService() {
         } catch (_: Exception) {
         }
         serviceScope.cancel()
-        speedTracker?.stopTracking()
-        speedTracker = null
         mediaSession?.run {
             prefsRepo.saveLastPlaybackPositionMs(player.currentPosition.coerceAtLeast(0L))
             player.release()

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,30 +29,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.monoplayer.data.PlayerDisplayConfig
-import com.example.monoplayer.data.VisualizerStyle
 import com.example.monoplayer.dsp.DspStateHolder
+import com.example.monoplayer.dsp.MonoAlgorithm
+import com.example.monoplayer.dsp.OutputStageMode
+import com.example.monoplayer.dsp.SpatialStageConfig
 
 @Composable
 fun SettingsScreen(
     viewModel: MonoPlayerViewModel
 ) {
     val displayConfig by viewModel.displayConfig.collectAsState()
-    val visualizerStyle by viewModel.visualizerStyle.collectAsState()
     val crossfadeSec by viewModel.crossfadeSec.collectAsState()
     val autoPlayOnBt by viewModel.autoPlayOnBtConnect.collectAsState()
     val syncOffsetMs by DspStateHolder.syncOffsetMsFlow.collectAsState()
+    val activeAlgo by DspStateHolder.algoFlow.collectAsState()
+    val spatialConfig by DspStateHolder.spatialConfigFlow.collectAsState()
 
     val autoLeadMs = DspStateHolder.syncBuffer.autoBufferLeadMs
     val totalDelayMs = DspStateHolder.syncBuffer.getTotalDelayMs()
 
     // 折りたたみ状態（初期状態では誤操作防止・画面圧縮のため閉じる）
-    var isVisualizerGalleryExpanded by remember { mutableStateOf(false) }
+    var isMonoAlgoExpanded by remember { mutableStateOf(false) }
+    var isNarrowModeExpanded by remember { mutableStateOf(false) }
     var isSyncSliderExpanded by remember { mutableStateOf(false) }
     var isCrossfadeSliderExpanded by remember { mutableStateOf(false) }
 
-    // ヘルプダイアログ & OSSライセンスダイアログ表示用
+    // ヘルプダイアログ & OSSライセンスダイアログ & リセット確認ダイアログ表示用
     var activeHelpItem by remember { mutableStateOf<SettingHelpItem?>(null) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
 
     val gold = AcousticPebbleColors.PrimaryContainer
     val cardBg = AcousticPebbleColors.SurfaceContainerLow
@@ -65,7 +71,7 @@ fun SettingsScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Hero Stage Exclusive Selector (二者択一: Visualizer vs Jacket)
+        // 1. Hero Stage Exclusive Selector (二者択一: Settings Overview vs Jacket)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -81,7 +87,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "再生画面メインステージ表示",
+                    text = "再生画面メイン表示",
                     color = AcousticPebbleColors.OnSurface,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
@@ -89,8 +95,8 @@ fun SettingsScreen(
                 IconButton(
                     onClick = {
                         activeHelpItem = SettingHelpItem(
-                            title = "メインステージ表示 (二者択一)",
-                            description = "楽曲再生中の画面中央に、3Dビジュアライザーまたは高品位ジャケット額装のどちらを優先表示するかを選択します。Now Playing 画面右上のアイコンからもワンタップで切り替え可能です。"
+                            title = "再生画面メイン表示",
+                            description = "楽曲再生中の画面中央に、CDジャケット表示または現在の設定一覧（1画面サマリー）のどちらを表示するかを選択します。再生画面右上のアイコンからもワンタップで切り替え可能です。"
                         )
                     },
                     modifier = Modifier.size(28.dp)
@@ -106,25 +112,28 @@ fun SettingsScreen(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StageChoiceButton(
-                    title = "ビジュアライザー表示",
-                    subtitle = "雨窓ガラス・全8種",
-                    selected = displayConfig.showVisualizer,
+                    title = "CDジャケット表示",
+                    subtitle = "高級アートワーク額装",
+                    selected = !displayConfig.showSettingsOverview,
                     accent = gold,
                     modifier = Modifier.weight(1f),
-                    onClick = { viewModel.setHeroStageVisualizer(true) }
+                    onClick = { viewModel.setHeroStageSettingsOverview(false) }
                 )
                 StageChoiceButton(
-                    title = "ジャケット表示",
-                    subtitle = "高級アートワーク額装",
-                    selected = !displayConfig.showVisualizer,
+                    title = "現在の設定一覧",
+                    subtitle = "スクロールなし1画面表示",
+                    selected = displayConfig.showSettingsOverview,
                     accent = gold,
                     modifier = Modifier.weight(1f),
-                    onClick = { viewModel.setHeroStageVisualizer(false) }
+                    onClick = { viewModel.setHeroStageSettingsOverview(true) }
                 )
             }
         }
 
-        // 2. Visualizer Style Selector (選択中スタイル表示 + 折りたたみギャラリー)
+        // 2. Mono Algorithm Selector (モノラル方式選択 & 詳細解説)
+        val monoAlgorithms = remember {
+            MonoAlgorithm.entries.filter { it != MonoAlgorithm.STEREO_REF }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -141,7 +150,7 @@ fun SettingsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ビジュアライザー・デザイン",
+                        text = "モノラル化方式の選択",
                         color = AcousticPebbleColors.OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -150,8 +159,10 @@ fun SettingsScreen(
                     IconButton(
                         onClick = {
                             activeHelpItem = SettingHelpItem(
-                                title = "ビジュアライザー・デザイン",
-                                description = "雨粒と結露ガラス越しに透けるジャケット屈折エフェクトをはじめ、高級クラブ演出、90年代バブルコンポVFD、3色LEDメーター、2000年初期レトロPC波形モードなど全8種類のテーマから選択できます。"
+                                title = "モノラル化方式の詳細",
+                                description = monoAlgorithms.joinToString("\n\n") { algo ->
+                                    "【${algo.title}】(${algo.badge})\n${algo.description}\n式: ${algo.formula}"
+                                }
                             )
                         },
                         modifier = Modifier.size(28.dp)
@@ -166,18 +177,18 @@ fun SettingsScreen(
                 }
 
                 TextButton(
-                    onClick = { isVisualizerGalleryExpanded = !isVisualizerGalleryExpanded },
+                    onClick = { isMonoAlgoExpanded = !isMonoAlgoExpanded },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (isVisualizerGalleryExpanded) "閉じる" else "変更する",
+                        text = if (isMonoAlgoExpanded) "閉じる" else "変更する",
                         color = gold,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
-                        imageVector = if (isVisualizerGalleryExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (isMonoAlgoExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         contentDescription = null,
                         tint = gold,
                         modifier = Modifier.size(16.dp)
@@ -185,7 +196,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 現在選択されているスタイルのコンパクト表示
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -198,17 +208,15 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = visualizerStyle.label,
+                        text = activeAlgo.title,
                         color = AcousticPebbleColors.OnSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = visualizerStyle.eraTag,
+                        text = "${activeAlgo.badge} • ${activeAlgo.subtitle}",
                         color = gold,
-                        fontSize = 10.sp,
-                        fontFamily = PlusJakartaSansFamily,
-                        letterSpacing = 0.5.sp
+                        fontSize = 10.sp
                     )
                 }
                 Icon(
@@ -219,9 +227,8 @@ fun SettingsScreen(
                 )
             }
 
-            // 全8種のギャラリーリスト（展開時のみ表示）
             AnimatedVisibility(
-                visible = isVisualizerGalleryExpanded,
+                visible = isMonoAlgoExpanded,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -229,35 +236,179 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    VisualizerStyle.entries.forEach { candidate ->
-                        val selected = visualizerStyle == candidate
+                    monoAlgorithms.forEach { candidate ->
+                        val selected = activeAlgo == candidate
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) AcousticPebbleColors.SurfaceContainerHigh else AcousticPebbleColors.SurfaceContainerLowest)
+                                .border(1.dp, if (selected) gold else cardBorder, RoundedCornerShape(8.dp))
+                                .clickable { DspStateHolder.setMonoAlgorithm(candidate) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = candidate.title,
+                                    color = if (selected) gold else AcousticPebbleColors.OnSurface,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = gold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = candidate.description,
+                                color = AcousticPebbleColors.OnSurfaceVariant,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2.5 Narrow Stereo Style Selector
+        val narrowPresets = remember {
+            SpatialStageConfig.PRESETS.filterValues { it.stageMode == OutputStageMode.NARROW_STEREO }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardBg)
+                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ナローステレオ方式の選択",
+                        color = AcousticPebbleColors.OnSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            activeHelpItem = SettingHelpItem(
+                                title = "ナローステレオ方式",
+                                description = "表の「ナローステレオ」ボタンを選択した際に適用するステレオ幅・Z軸奥行きプロファイルを選びます。低域をモノラル固定しつつ自然な立体感を維持できます。"
+                            )
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "ヘルプ",
+                            tint = AcousticPebbleColors.OnSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+
+                TextButton(
+                    onClick = { isNarrowModeExpanded = !isNarrowModeExpanded },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isNarrowModeExpanded) "閉じる" else "変更する",
+                        color = gold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = if (isNarrowModeExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = gold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AcousticPebbleColors.SurfaceContainerHigh)
+                    .border(1.dp, gold.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (spatialConfig.stageMode == OutputStageMode.NARROW_STEREO) spatialConfig.presetName else "Narrow Stereo (幅 ${spatialConfig.narrowWidthPercent.toInt()}%)",
+                        color = AcousticPebbleColors.OnSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "幅 ${spatialConfig.narrowWidthPercent.toInt()}% • 奥行き ${(spatialConfig.depthAmount * 100).toInt()}%",
+                        color = gold,
+                        fontSize = 10.sp
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "適用中",
+                    tint = gold,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isNarrowModeExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    narrowPresets.forEach { (presetName, presetCfg) ->
+                        val selected = spatialConfig.presetName == presetName
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (selected) AcousticPebbleColors.SurfaceContainerHigh else AcousticPebbleColors.SurfaceContainerLowest)
                                 .border(1.dp, if (selected) gold else cardBorder, RoundedCornerShape(8.dp))
-                                .clickable {
-                                    viewModel.setVisualizerStyle(candidate)
-                                    if (!displayConfig.showVisualizer) viewModel.setHeroStageVisualizer(true)
-                                }
+                                .clickable { DspStateHolder.applySpatialPreset(presetName) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = candidate.label,
+                                    text = presetName,
                                     color = if (selected) gold else AcousticPebbleColors.OnSurface,
                                     fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = candidate.eraTag,
+                                    text = "幅 ${presetCfg.narrowWidthPercent.toInt()}% • 奥行き ${(presetCfg.depthAmount * 100).toInt()}%",
                                     color = AcousticPebbleColors.OnSurfaceVariant,
-                                    fontSize = 9.sp,
-                                    fontFamily = PlusJakartaSansFamily,
-                                    letterSpacing = 0.5.sp
+                                    fontSize = 9.sp
                                 )
                             }
                             if (selected) {
@@ -570,6 +721,39 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold
             )
         }
+
+        // 7. 設定のリセット
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(AcousticPebbleColors.ErrorContainer.copy(alpha = 0.25f))
+                .border(1.dp, AcousticPebbleColors.Error.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .clickable { showResetConfirmDialog = true }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "エフェクト・音質設定をリセット",
+                    color = AcousticPebbleColors.Error,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "モノラル方式・EQ・ラウドネス・空間・デクリックを初期値に戻す",
+                    color = AcousticPebbleColors.OnSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = "リセット",
+                tint = AcousticPebbleColors.Error,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 
     // 共通ヘルプダイアログ
@@ -595,6 +779,49 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { activeHelpItem = null }) {
                     Text("閉じる", color = gold, fontWeight = FontWeight.Bold)
+                }
+            },
+            containerColor = AcousticPebbleColors.SurfaceContainerHigh,
+            shape = RoundedCornerShape(14.dp)
+        )
+    }
+
+    if (showResetConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmDialog = false },
+            title = {
+                Text(
+                    text = "エフェクト設定をリセット",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AcousticPebbleColors.OnSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "モノラル方式、10バンドEQ、プリアンプ、ラウドネス正規化、空間奥行き、ダイナミックEQ、デクリッピング、クロスフェードをすべて初期値に戻しますか？",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = AcousticPebbleColors.OnSurface
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirmDialog = false
+                        viewModel.resetDspSettingsToDefaults()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AcousticPebbleColors.Error,
+                        contentColor = AcousticPebbleColors.OnError
+                    )
+                ) {
+                    Text("リセットする", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirmDialog = false }) {
+                    Text("キャンセル", color = AcousticPebbleColors.OnSurfaceVariant)
                 }
             },
             containerColor = AcousticPebbleColors.SurfaceContainerHigh,

@@ -178,50 +178,6 @@ object RustNativeBridge {
     highDrive: Float,
   )
 
-  // --- Vehicle Speed & Tunnel Dead-Reckoning Engine ---
-  @JvmStatic external fun nativeVehicleTrackerCreate(): Long
-  @JvmStatic external fun nativeVehicleTrackerDestroy(handle: Long)
-  @JvmStatic external fun nativeVehicleTrackerReset(handle: Long)
-  @JvmStatic external fun nativeVehicleTrackerOnGps(
-    handle: Long,
-    speedKmh: Float,
-    out2: FloatArray,
-  ): Float
-  @JvmStatic external fun nativeVehicleTrackerOnSensor(
-    handle: Long,
-    ax: Float,
-    ay: Float,
-    az: Float,
-    dtSec: Float,
-    isGpsLost: Boolean,
-    out2: FloatArray,
-  ): Float
-  @JvmStatic external fun nativeVehicleTrackerOnImuSample(
-    handle: Long,
-    ax: Float,
-    ay: Float,
-    az: Float,
-    gx: Float,
-    gy: Float,
-    gz: Float,
-    wx: Float,
-    wy: Float,
-    wz: Float,
-    hasGyro: Boolean,
-    dtSec: Float,
-    isGpsLost: Boolean,
-    out5: FloatArray,
-  ): Float
-  @JvmStatic external fun nativeVehicleTrackerCalcIntensity(
-    speedKmh: Float,
-    speedRefKmh: Float,
-    compensationFactor: Float,
-  ): Float
-  @JvmStatic external fun nativeVehicleTrackerCalcAcousticBoosts(
-    intensity: Float,
-    out3: FloatArray,
-  )
-
   // --- STFT Mono & 32-Band Visualizer Engine ---
   @JvmStatic external fun nativeStftMonoCreate(sampleRate: Int): Long
   @JvmStatic external fun nativeStftMonoDestroy(handle: Long)

@@ -130,9 +130,6 @@ class MonoPlayerViewModel(application: Application) : AndroidViewModel(applicati
     private val _crossfadeSec = MutableStateFlow(prefsRepo.loadCrossfadeSeconds())
     val crossfadeSec: StateFlow<Float> = _crossfadeSec.asStateFlow()
 
-    private val _visualizerStyle = MutableStateFlow(prefsRepo.loadVisualizerStyle())
-    val visualizerStyle: StateFlow<VisualizerStyle> = _visualizerStyle.asStateFlow()
-
     private val _displayConfig = MutableStateFlow(prefsRepo.loadDisplayConfig())
     val displayConfig: StateFlow<PlayerDisplayConfig> = _displayConfig.asStateFlow()
 
@@ -182,14 +179,7 @@ class MonoPlayerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     init {
-        if (!DspStateHolder.isInitializedFromPrefs) {
-            DspStateHolder.crossfadeSec = _crossfadeSec.value
-            DspStateHolder.updateLoudnessConfig(prefsRepo.loadLoudnessConfig())
-            DspStateHolder.updateDynamicEqConfig(prefsRepo.loadDynamicEqConfig())
-            DspStateHolder.updateSpatialConfig(prefsRepo.loadSpatialConfig())
-            DspStateHolder.setManualSyncOffsetMs(prefsRepo.loadSyncOffsetMs())
-            DspStateHolder.isInitializedFromPrefs = true
-        }
+        DspStateHolder.initializeFromPreferences(context)
         restorePersistedSessionIfAvailable(_allTracks.value, syncPlayerIfIdle = false)
         connectMediaSession()
         rescanLibrary(autoStartDemoIfIdle = true)
@@ -809,25 +799,26 @@ class MonoPlayerViewModel(application: Application) : AndroidViewModel(applicati
         prefsRepo.saveCrossfadeSeconds(clamped)
     }
 
-    fun setVisualizerStyle(style: VisualizerStyle) {
-        _visualizerStyle.value = style
-        prefsRepo.saveVisualizerStyle(style)
+    fun resetDspSettingsToDefaults() {
+        DspStateHolder.resetDspSettingsToDefaults()
+        setCrossfadeSeconds(2.0f)
+        showStatusMessage("エフェクト・音質設定を初期値にリセットしました")
     }
 
     fun updateDisplayConfig(config: PlayerDisplayConfig) {
         val normalized = config.copy(
-            showVisualizer = config.showVisualizer,
-            showJacketArt = !config.showVisualizer
+            showSettingsOverview = config.showSettingsOverview,
+            showJacketArt = !config.showSettingsOverview
         )
         _displayConfig.value = normalized
         prefsRepo.saveDisplayConfig(normalized)
     }
 
-    fun setHeroStageVisualizer(useVisualizer: Boolean) {
+    fun setHeroStageSettingsOverview(useOverview: Boolean) {
         updateDisplayConfig(
             _displayConfig.value.copy(
-                showVisualizer = useVisualizer,
-                showJacketArt = !useVisualizer
+                showSettingsOverview = useOverview,
+                showJacketArt = !useOverview
             )
         )
     }

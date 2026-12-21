@@ -153,7 +153,7 @@ fun DisplayCustomizeDialog(
     onUpdateConfig: (PlayerDisplayConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val isVisualizer = config.showVisualizer
+    val isOverview = config.showSettingsOverview
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -183,21 +183,21 @@ fun DisplayCustomizeDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Option 1: Club Visualizer
+                    // Option 1: Settings Overview Stage
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(
-                                if (isVisualizer) AcousticPebbleColors.SurfaceContainerHighest else AcousticPebbleColors.SurfaceContainerLow
+                                if (isOverview) AcousticPebbleColors.SurfaceContainerHighest else AcousticPebbleColors.SurfaceContainerLow
                             )
                             .border(
-                                width = if (isVisualizer) 1.5.dp else 1.dp,
-                                color = if (isVisualizer) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                width = if (isOverview) 1.5.dp else 1.dp,
+                                color = if (isOverview) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable {
-                                onUpdateConfig(config.copy(showVisualizer = true, showJacketArt = false))
+                                onUpdateConfig(config.copy(showSettingsOverview = true, showJacketArt = false))
                             }
                             .padding(vertical = 10.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center
@@ -206,14 +206,14 @@ fun DisplayCustomizeDialog(
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = null,
-                                tint = if (isVisualizer) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant
+                                tint = if (isOverview) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "ヴィジュアライザー",
+                                text = "設定一覧",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isVisualizer) AcousticPebbleColors.OnSurface else AcousticPebbleColors.OnSurfaceVariant
+                                color = if (isOverview) AcousticPebbleColors.OnSurface else AcousticPebbleColors.OnSurfaceVariant
                             )
                         }
                     }
@@ -224,15 +224,15 @@ fun DisplayCustomizeDialog(
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(
-                                if (!isVisualizer) AcousticPebbleColors.SurfaceContainerHighest else AcousticPebbleColors.SurfaceContainerLow
+                                if (!isOverview) AcousticPebbleColors.SurfaceContainerHighest else AcousticPebbleColors.SurfaceContainerLow
                             )
                             .border(
-                                width = if (!isVisualizer) 1.5.dp else 1.dp,
-                                color = if (!isVisualizer) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                width = if (!isOverview) 1.5.dp else 1.dp,
+                                color = if (!isOverview) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable {
-                                onUpdateConfig(config.copy(showVisualizer = false, showJacketArt = true))
+                                onUpdateConfig(config.copy(showSettingsOverview = false, showJacketArt = true))
                             }
                             .padding(vertical = 10.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center
@@ -241,14 +241,14 @@ fun DisplayCustomizeDialog(
                             Icon(
                                 imageVector = Icons.Default.Album,
                                 contentDescription = null,
-                                tint = if (!isVisualizer) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant
+                                tint = if (!isOverview) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "ジャケット表示",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (!isVisualizer) AcousticPebbleColors.OnSurface else AcousticPebbleColors.OnSurfaceVariant
+                                color = if (!isOverview) AcousticPebbleColors.OnSurface else AcousticPebbleColors.OnSurfaceVariant
                             )
                         }
                     }
@@ -262,19 +262,9 @@ fun DisplayCustomizeDialog(
                     onCheckedChange = { onUpdateConfig(config.copy(showArtistAndAlbum = it)) }
                 )
                 CustomizeToggleRow(
-                    label = "オーディオ仕様バッジ (Hz / kbps / Mono Ch)",
+                    label = "オーディオ仕様バッジ (Hz / kbps)",
                     checked = config.showAudioFormatBadge,
                     onCheckedChange = { onUpdateConfig(config.copy(showAudioFormatBadge = it)) }
-                )
-                CustomizeToggleRow(
-                    label = "DSP位相差メトリクス & アルゴリズム切替バー",
-                    checked = config.showDspFormulaAndMetrics,
-                    onCheckedChange = { onUpdateConfig(config.copy(showDspFormulaAndMetrics = it)) }
-                )
-                CustomizeToggleRow(
-                    label = "GAIN & 10-BAND EQ クイックステータス",
-                    checked = config.showInlineQuickEqBar,
-                    onCheckedChange = { onUpdateConfig(config.copy(showInlineQuickEqBar = it)) }
                 )
                 CustomizeToggleRow(
                     label = "上部再生スコープ (Album / Artist / List) バー",

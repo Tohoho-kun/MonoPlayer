@@ -1,5 +1,8 @@
 package com.example.monoplayer.dsp
 
+import android.content.Context
+import com.example.monoplayer.data.AppPreferencesRepository
+import com.example.monoplayer.data.DspCoreSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,9 +29,6 @@ data class VisualizerTelemetry(
     val declipEventsTotal: Long = 0L,                        // Repaired clip & click events counter
     val declipThresholdDb: Float = 0f,                       // Estimated clipping ceiling in dBFS
     val declipMaxPeak: Float = 0f,                           // Reconstructed crest peak amplitude
-    val detectedSpeedKmh: Float = 0f,                        // GPS/IMU detected vehicle speed (km/h)
-    val speedSource: SpeedTrackingSource = SpeedTrackingSource.OFF, // Active tracking source
-    val carForwardCalibrated: Boolean = false,               // Whether 3D holder forward axis is calibrated
     val carPreBoostDb: Float = -60f,                         // Pre-loudness/EQ window peak level (dBFS)
     val carPostBoostDb: Float = -60f,                        // Post-boost pre-limiter window peak level (dBFS)
     val carOutputDb: Float = -60f,                           // Final limited output window peak level (dBFS)
@@ -42,7 +42,11 @@ data class VisualizerTelemetry(
  * Singleton state & real-time telemetry bus shared between the Media3 AudioProcessor and Jetpack Compose UI.
  */
 object DspStateHolder {
+    private var prefsRepo: AppPreferencesRepository? = null
+
     // User-configurable DSP parameters
+    @Volatile var monoEnabled: Boolean = true
+        private set
     @Volatile var algorithm: MonoAlgorithm = MonoAlgorithm.HILBERT
     @Volatile var sparkleBlendPercent: Float = 85f // 0..150%
     @Volatile var crossoverFreqHz: Float = 2000f   // 500..6000 Hz
@@ -73,6 +77,9 @@ object DspStateHolder {
 
     private val _syncOffsetMsFlow = MutableStateFlow(0)
     val syncOffsetMsFlow: StateFlow<Int> = _syncOffsetMsFlow.asStateFlow()
+
+    private val _monoEnabledFlow = MutableStateFlow(true)
+    val monoEnabledFlow: StateFlow<Boolean> = _monoEnabledFlow.asStateFlow()
 
     private val _algoFlow = MutableStateFlow(MonoAlgorithm.HILBERT)
     val algoFlow: StateFlow<MonoAlgorithm> = _algoFlow.asStateFlow()
@@ -107,38 +114,129 @@ object DspStateHolder {
     private val _spatialConfigFlow = MutableStateFlow(SpatialStageConfig())
     val spatialConfigFlow: StateFlow<SpatialStageConfig> = _spatialConfigFlow.asStateFlow()
 
+    @Synchronized
+    fun initializeFromPreferences(context: Context) {
+        if (prefsRepo == null) {
+            prefsRepo = AppPreferencesRepository(context.applicationContext)
+        }
+        if (isInitializedFromPrefs) return
+        val repo = prefsRepo ?: return
+
+        val core = repo.loadDspCoreSettings()
+        monoEnabled = core.monoEnabled
+        _monoEnabledFlow.value = core.monoEnabled
+
+        val loadedAlgo = MonoAlgorithm.fromId(core.algorithmId).let {
+            if (it == MonoAlgorithm.STEREO_REF) MonoAlgorithm.HILBERT else it
+        }
+        algorithm = loadedAlgo
+        _algoFlow.value = loadedAlgo
+
+        val clampedBlend = core.sparkleBlendPercent.coerceIn(0f, 150f)
+        sparkleBlendPercent = clampedBlend
+        _blendFlow.value = clampedBlend
+
+        val clampedCross = core.crossoverFreqHz.coerceIn(500f, 6000f)
+        crossoverFreqHz = clampedCross
+        _crossoverFlow.value = clampedCross
+
+        val clampedPreamp = core.preampGainDb.coerceIn(-12f, 12f)
+        preampGainDb = clampedPreamp
+        _preampFlow.value = clampedPreamp
+
+        eqEnabled = core.eqEnabled
+        _eqEnabledFlow.value = core.eqEnabled
+
+        val bands = FloatArray(10) { idx -> core.eqBands.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) }
+        equalizer.setAllBands(bands)
+        _eqBandsFlow.value = equalizer.getBandGains()
+        _activePresetName.value = core.eqPresetName.ifBlank { "Custom" }
+
+        crossfadeSec = repo.loadCrossfadeSeconds().coerceIn(0f, 12f)
+
+        val declip = repo.loadDeclipConfig()
+        declipConfig = declip
+        _declipConfigFlow.value = declip
+
+        val loudness = repo.loadLoudnessConfig()
+        loudnessConfig = loudness
+        _loudnessConfigFlow.value = loudness
+
+        val dynEq = repo.loadDynamicEqConfig()
+        dynamicEqConfig = dynEq
+        _dynamicEqConfigFlow.value = dynEq
+
+        val spatial = repo.loadSpatialConfig()
+        spatialConfig = spatial
+        _spatialConfigFlow.value = spatial
+
+        val offset = repo.loadSyncOffsetMs().coerceIn(-200, 600)
+        syncBuffer.manualSyncOffsetMs = offset
+        _syncOffsetMsFlow.value = offset
+
+        isInitializedFromPrefs = true
+    }
+
+    private fun persistCoreSettings() {
+        prefsRepo?.saveDspCoreSettings(
+            DspCoreSettings(
+                monoEnabled = monoEnabled,
+                algorithmId = algorithm.id,
+                sparkleBlendPercent = sparkleBlendPercent,
+                crossoverFreqHz = crossoverFreqHz,
+                preampGainDb = preampGainDb,
+                eqEnabled = eqEnabled,
+                eqBands = equalizer.getBandGains().toList(),
+                eqPresetName = _activePresetName.value
+            )
+        )
+    }
+
+    fun setMonoEnabled(enabled: Boolean) {
+        monoEnabled = enabled
+        _monoEnabledFlow.value = enabled
+        persistCoreSettings()
+    }
+
     fun setMonoAlgorithm(algo: MonoAlgorithm) {
-        algorithm = algo
-        _algoFlow.value = algo
+        val safeAlgo = if (algo == MonoAlgorithm.STEREO_REF) MonoAlgorithm.HILBERT else algo
+        algorithm = safeAlgo
+        _algoFlow.value = safeAlgo
+        persistCoreSettings()
     }
 
     fun setSparkleBlend(percent: Float) {
         val clamped = percent.coerceIn(0f, 150f)
         sparkleBlendPercent = clamped
         _blendFlow.value = clamped
+        persistCoreSettings()
     }
 
     fun setCrossoverFreq(hz: Float) {
         val clamped = hz.coerceIn(500f, 6000f)
         crossoverFreqHz = clamped
         _crossoverFlow.value = clamped
+        persistCoreSettings()
     }
 
     fun setPreampGain(db: Float) {
         val clamped = db.coerceIn(-12f, 12f)
         preampGainDb = clamped
         _preampFlow.value = clamped
+        persistCoreSettings()
     }
 
     fun setEqualizerEnabled(enabled: Boolean) {
         eqEnabled = enabled
         _eqEnabledFlow.value = enabled
+        persistCoreSettings()
     }
 
     fun setEqBand(index: Int, db: Float) {
         equalizer.setBandGain(index, db)
         _eqBandsFlow.value = equalizer.getBandGains()
         _activePresetName.value = "Custom"
+        persistCoreSettings()
     }
 
     fun applyEqPreset(presetName: String) {
@@ -146,60 +244,18 @@ object DspStateHolder {
         equalizer.setAllBands(gains)
         _eqBandsFlow.value = equalizer.getBandGains()
         _activePresetName.value = presetName
-    }
-
-    @Volatile var currentDetectedSpeedKmh: Float = 0f
-    @Volatile var currentSpeedSource: SpeedTrackingSource = SpeedTrackingSource.OFF
-    @Volatile var currentCarForwardCalibrated: Boolean = false
-
-    private val _speedTrackingFlow = MutableStateFlow(Pair(0f, SpeedTrackingSource.OFF))
-    val speedTrackingFlow: StateFlow<Pair<Float, SpeedTrackingSource>> = _speedTrackingFlow.asStateFlow()
-
-    private val _carForwardCalibratedFlow = MutableStateFlow(false)
-    val carForwardCalibratedFlow: StateFlow<Boolean> = _carForwardCalibratedFlow.asStateFlow()
-
-    private val _speedTrackerReevalFlow = MutableStateFlow(0)
-    val speedTrackerReevalFlow: StateFlow<Int> = _speedTrackerReevalFlow.asStateFlow()
-
-    fun notifyLocationPermissionGranted() {
-        _speedTrackerReevalFlow.value += 1
-    }
-
-    fun updateVehicleSpeed(
-        speedKmh: Float,
-        source: SpeedTrackingSource,
-        forwardCalibrated: Boolean = false
-    ) {
-        val clamped = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
-        currentDetectedSpeedKmh = clamped
-        currentSpeedSource = source
-        currentCarForwardCalibrated = forwardCalibrated
-        _speedTrackingFlow.value = Pair(clamped, source)
-        _carForwardCalibratedFlow.value = forwardCalibrated
-
-        val currentTelemetry = _telemetry.value
-        if (currentTelemetry.detectedSpeedKmh != clamped ||
-            currentTelemetry.speedSource != source ||
-            currentTelemetry.carForwardCalibrated != forwardCalibrated
-        ) {
-            _telemetry.value = currentTelemetry.copy(
-                detectedSpeedKmh = clamped,
-                speedSource = source,
-                carForwardCalibrated = forwardCalibrated
-            )
-        }
+        persistCoreSettings()
     }
 
     fun updateLoudnessConfig(config: LoudnessConfig) {
         val sanitized = config.copy(
             normalTargetLufs = config.normalTargetLufs.coerceIn(-20f, -9f),
             carTargetLufs = config.carTargetLufs.coerceIn(-24f, -8f),
-            carCabinIntensity = config.carCabinIntensity.coerceIn(0f, 2f),
-            speedCompensationFactor = config.speedCompensationFactor.coerceIn(0.2f, 2.0f),
-            speedReferenceKmh = config.speedReferenceKmh.coerceIn(50f, 140f)
+            carCabinIntensity = config.carCabinIntensity.coerceIn(0f, 2f)
         )
         loudnessConfig = sanitized
         _loudnessConfigFlow.value = sanitized
+        prefsRepo?.saveLoudnessConfig(sanitized)
     }
 
     fun cycleLoudnessMode(): LoudnessMode {
@@ -211,13 +267,13 @@ object DspStateHolder {
     fun updateDynamicEqConfig(config: DynamicEqConfig) {
         dynamicEqConfig = config
         _dynamicEqConfigFlow.value = config
+        prefsRepo?.saveDynamicEqConfig(config)
     }
 
     fun applyDynamicEqPreset(presetName: String) {
         val preset = DynamicEqConfig.PRESETS[presetName] ?: return
         val updated = preset.copy(enabled = true)
-        dynamicEqConfig = updated
-        _dynamicEqConfigFlow.value = updated
+        updateDynamicEqConfig(updated)
     }
 
     fun updateSpatialConfig(config: SpatialStageConfig) {
@@ -230,6 +286,7 @@ object DspStateHolder {
         )
         spatialConfig = sanitized
         _spatialConfigFlow.value = sanitized
+        prefsRepo?.saveSpatialConfig(sanitized)
     }
 
     fun applySpatialPreset(presetName: String) {
@@ -245,27 +302,47 @@ object DspStateHolder {
         )
         declipConfig = sanitized
         _declipConfigFlow.value = sanitized
+        prefsRepo?.saveDeclipConfig(sanitized)
     }
 
     fun setManualSyncOffsetMs(offsetMs: Int) {
         val clamped = offsetMs.coerceIn(-200, 600)
         syncBuffer.manualSyncOffsetMs = clamped
         _syncOffsetMsFlow.value = clamped
+        prefsRepo?.saveSyncOffsetMs(clamped)
     }
 
-    private fun withLatestVehicleTelemetry(data: VisualizerTelemetry): VisualizerTelemetry {
-        return if (data.detectedSpeedKmh == currentDetectedSpeedKmh &&
-            data.speedSource == currentSpeedSource &&
-            data.carForwardCalibrated == currentCarForwardCalibrated
-        ) {
-            data
-        } else {
-            data.copy(
-                detectedSpeedKmh = currentDetectedSpeedKmh,
-                speedSource = currentSpeedSource,
-                carForwardCalibrated = currentCarForwardCalibrated
-            )
-        }
+    fun resetDspSettingsToDefaults() {
+        monoEnabled = true
+        _monoEnabledFlow.value = true
+
+        algorithm = MonoAlgorithm.HILBERT
+        _algoFlow.value = MonoAlgorithm.HILBERT
+
+        sparkleBlendPercent = 85f
+        _blendFlow.value = 85f
+
+        crossoverFreqHz = 2000f
+        _crossoverFlow.value = 2000f
+
+        preampGainDb = 0f
+        _preampFlow.value = 0f
+
+        eqEnabled = true
+        _eqEnabledFlow.value = true
+        val flat = TenBandEqualizer.PRESETS["Flat"] ?: FloatArray(10) { 0f }
+        equalizer.setAllBands(flat)
+        _eqBandsFlow.value = equalizer.getBandGains()
+        _activePresetName.value = "Flat"
+
+        persistCoreSettings()
+        updateDeclipConfig(DeclipConfig())
+        updateLoudnessConfig(LoudnessConfig())
+        updateDynamicEqConfig(DynamicEqConfig())
+        updateSpatialConfig(
+            SpatialStageConfig.PRESETS.getValue("Mono Z-Depth (標準・前後立体)")
+        )
+        setManualSyncOffsetMs(0)
     }
 
     fun publishTelemetry(
@@ -274,21 +351,16 @@ object DspStateHolder {
         queuedStreamMs: Long = 0L,
         flushGen: Int = syncBuffer.flushGeneration
     ) {
-        val enriched = withLatestVehicleTelemetry(data)
-        syncBuffer.push(enriched, produceRealtimeMs, queuedStreamMs, flushGen)
+        syncBuffer.push(data, produceRealtimeMs, queuedStreamMs, flushGen)
         // Expose latency-compensated frame to general StateFlow observers as well
-        _telemetry.value = withLatestVehicleTelemetry(syncBuffer.sampleAt(produceRealtimeMs) ?: enriched)
+        _telemetry.value = syncBuffer.sampleAt(produceRealtimeMs) ?: data
     }
 
     fun pollSyncedTelemetry(nowRealtimeMs: Long = System.nanoTime() / 1_000_000L): VisualizerTelemetry {
         val synced = syncBuffer.sampleAt(nowRealtimeMs)
-        if (synced != null) {
-            val fresh = withLatestVehicleTelemetry(synced)
-            if (fresh !== _telemetry.value) {
-                _telemetry.value = fresh
-            }
-            return fresh
+        if (synced != null && synced !== _telemetry.value) {
+            _telemetry.value = synced
         }
-        return _telemetry.value
+        return synced ?: _telemetry.value
     }
 }

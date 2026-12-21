@@ -252,7 +252,11 @@ class MonoDspAudioProcessor : AudioProcessor {
 
         val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         ensureBands(sr)
-        val algo = DspStateHolder.algorithm
+        val algo = if (!DspStateHolder.monoEnabled) {
+            MonoAlgorithm.STEREO_REF
+        } else {
+            DspStateHolder.algorithm.let { if (it == MonoAlgorithm.STEREO_REF) MonoAlgorithm.HILBERT else it }
+        }
         val blend = DspStateHolder.sparkleBlendPercent / 100f
         val crossoverHz = DspStateHolder.crossoverFreqHz
         val cfSec = DspStateHolder.crossfadeSec
@@ -350,9 +354,6 @@ class MonoDspAudioProcessor : AudioProcessor {
                     dynEqDetectedDb = floatArrayOf(pipelineTelemetry16[6], pipelineTelemetry16[7], pipelineTelemetry16[8]),
                     dynEqGainDeltaDb = floatArrayOf(pipelineTelemetry16[9], pipelineTelemetry16[10], pipelineTelemetry16[11]),
                     declipRate = pipelineTelemetry16[13],
-                    detectedSpeedKmh = DspStateHolder.currentDetectedSpeedKmh,
-                    speedSource = DspStateHolder.currentSpeedSource,
-                    carForwardCalibrated = DspStateHolder.currentCarForwardCalibrated,
                 )
             )
 
@@ -590,8 +591,6 @@ class MonoDspAudioProcessor : AudioProcessor {
                     declipEventsTotal = declip.repairedEventsTotal,
                     declipThresholdDb = declip.estimatedThresholdDb,
                     declipMaxPeak = declip.maxReconstructedPeak,
-                    detectedSpeedKmh = DspStateHolder.currentDetectedSpeedKmh,
-                    speedSource = DspStateHolder.currentSpeedSource,
                     carPreBoostDb = preDb,
                     carPostBoostDb = postBoostDb,
                     carOutputDb = outPeakDb,
