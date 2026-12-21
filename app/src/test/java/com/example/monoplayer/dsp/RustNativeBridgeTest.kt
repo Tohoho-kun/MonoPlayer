@@ -1,6 +1,5 @@
 package com.example.monoplayer.dsp
 
-import com.example.monoplayer.ui.RainGlassEngine
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
@@ -76,19 +75,6 @@ class RustNativeBridgeTest {
     depth.processSample(0.3f, 0.35f, 0.2f, spatialCfg, pair)
     assertTrue(pair[0].isFinite() && pair[1].isFinite())
     assertFalse(pair[0] == 0f && pair[1] == 0f)
-  }
-
-  @Test
-  fun rustRainGlassOpticsRendersCleanPixels() {
-    val engine = RainGlassEngine(width = 128, height = 128, seed = 42)
-    val pixels = engine.stepAndRenderPixels(
-      dtSeconds = 0.016f,
-      bassDrive = 0.5f,
-      rmsDrive = 0.4f,
-      highDrive = 0.7f,
-    )
-    assertEquals(128 * 128, pixels.size)
-    assertTrue(pixels.all { ((it ushr 24) and 0xFF) == 0xFF })
   }
 
   @Test

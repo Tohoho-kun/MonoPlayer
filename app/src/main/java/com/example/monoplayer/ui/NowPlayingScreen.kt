@@ -2,8 +2,6 @@ package com.example.monoplayer.ui
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,8 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -24,10 +20,13 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,8 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.monoplayer.data.RepeatScopeMode
 import com.example.monoplayer.data.TrackItem
+import com.example.monoplayer.dsp.DeclipConfig
 import com.example.monoplayer.dsp.DspStateHolder
+import com.example.monoplayer.dsp.DynamicEqConfig
+import com.example.monoplayer.dsp.LoudnessConfig
 import com.example.monoplayer.dsp.LoudnessMode
+import com.example.monoplayer.dsp.MonoAlgorithm
+import com.example.monoplayer.dsp.OutputStageMode
+import com.example.monoplayer.dsp.SpatialStageConfig
 
 @Composable
 fun NowPlayingScreen(
@@ -64,35 +69,19 @@ fun NowPlayingScreen(
     val shuffleEnabled by viewModel.shuffleEnabled.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
     val displayConfig by viewModel.displayConfig.collectAsState()
-    val visualizerStyle by viewModel.visualizerStyle.collectAsState()
-    val telemetry by DspStateHolder.telemetry.collectAsState()
+    val crossfadeSec by viewModel.crossfadeSec.collectAsState()
+    val monoEnabled by DspStateHolder.monoEnabledFlow.collectAsState()
+    val activeAlgo by DspStateHolder.algoFlow.collectAsState()
+    val preampDb by DspStateHolder.preampFlow.collectAsState()
+    val eqEnabled by DspStateHolder.eqEnabledFlow.collectAsState()
+    val eqPreset by DspStateHolder.activePresetName.collectAsState()
+    val declipConfig by DspStateHolder.declipConfigFlow.collectAsState()
     val loudnessConfig by DspStateHolder.loudnessConfigFlow.collectAsState()
     val dynamicEqConfig by DspStateHolder.dynamicEqConfigFlow.collectAsState()
+    val spatialConfig by DspStateHolder.spatialConfigFlow.collectAsState()
 
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
-    var carStageOverride by remember { mutableStateOf<Boolean?>(null) }
-
-    val isCarMode = loudnessConfig.mode == LoudnessMode.NOISY_CAR
-    val effectiveCarCockpit = isCarMode && (carStageOverride ?: true)
-    val effectiveVisualizer = if (effectiveCarCockpit) false else displayConfig.showVisualizer
-
-    val currentStageMode = when {
-        effectiveCarCockpit -> "CAR_COCKPIT"
-        effectiveVisualizer -> "VISUALIZER"
-        else -> "JACKET"
-    }
-
-    // Dynamic De-clipping Restoration Frame Pulse & Flash
-    val declipActive = telemetry.declipRate > 0.003f
-    val declipFlashGlow by animateFloatAsState(
-        targetValue = if (declipActive) (telemetry.declipRate * 2.5f + 0.45f).coerceIn(0.40f, 1.0f) else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "declip_stage_flash"
-    )
-
-    val bassGlow = telemetry.spectrumDb.getOrElse(1) { 0.06f }.coerceIn(0.04f, 1f)
-    val rmsGlow = (telemetry.rmsLinear * 1.8f).coerceIn(0.04f, 1f)
 
     // Acoustic Pebble: Obsidian Glass + Smoked Acrylic + Submerged Glacial Cyan Glow
     Box(
@@ -103,8 +92,8 @@ fun NowPlayingScreen(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.08f + bassGlow * 0.10f),
-                            AcousticPebbleColors.SurfaceContainerHigh.copy(alpha = 0.45f + rmsGlow * 0.10f),
+                            AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.08f),
+                            AcousticPebbleColors.SurfaceContainerHigh.copy(alpha = 0.45f),
                             AcousticPebbleColors.Surface.copy(alpha = 0f)
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.30f),
@@ -168,35 +157,14 @@ fun NowPlayingScreen(
                     }
                     IconButton(
                         onClick = {
-                            if (isCarMode) {
-                                when (currentStageMode) {
-                                    "CAR_COCKPIT" -> {
-                                        carStageOverride = false
-                                        viewModel.setHeroStageVisualizer(true)
-                                    }
-                                    "VISUALIZER" -> {
-                                        carStageOverride = false
-                                        viewModel.setHeroStageVisualizer(false)
-                                    }
-                                    else -> {
-                                        carStageOverride = true
-                                    }
-                                }
-                            } else {
-                                viewModel.setHeroStageVisualizer(!displayConfig.showVisualizer)
-                            }
+                            viewModel.setHeroStageSettingsOverview(!displayConfig.showSettingsOverview)
                         },
                         modifier = Modifier.size(34.dp)
                     ) {
-                        val stageIcon = when (currentStageMode) {
-                            "CAR_COCKPIT" -> Icons.Default.DirectionsCar
-                            "VISUALIZER" -> Icons.Default.Album
-                            else -> Icons.Default.GraphicEq
-                        }
                         Icon(
-                            imageVector = stageIcon,
-                            contentDescription = "表示ステージ切替 (HUD / ビジュアライザー / ジャケット)",
-                            tint = if (currentStageMode == "CAR_COCKPIT") AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant,
+                            imageVector = if (displayConfig.showSettingsOverview) Icons.Default.Album else Icons.Default.Tune,
+                            contentDescription = "CDジャケット / 設定一覧 切替",
+                            tint = if (displayConfig.showSettingsOverview) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -216,38 +184,125 @@ fun NowPlayingScreen(
                 }
             }
 
-            // 2. Central Hero Stage (Modifier.weight(1f))
+            // 2. Central Hero Stage (CD Jacket <-> 1-Screen Settings Overview)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Crossfade(targetState = currentStageMode, label = "stage_exclusive") { stageMode ->
-                    when (stageMode) {
-                        "CAR_COCKPIT" -> {
-                            CarCockpitStage(
-                                config = loudnessConfig,
-                                telemetry = telemetry,
-                                artworkBitmap = artworkBitmap,
-                                declipFlashGlow = declipFlashGlow,
-                                dynEqEnabled = dynamicEqConfig.enabled,
-                                modifier = Modifier.fillMaxSize()
+                Crossfade(targetState = displayConfig.showSettingsOverview, label = "stage_exclusive") { showOverview ->
+                    if (showOverview) {
+                        CurrentSettingsOverviewStage(
+                            monoEnabled = monoEnabled,
+                            activeAlgo = activeAlgo,
+                            spatialConfig = spatialConfig,
+                            eqEnabled = eqEnabled,
+                            eqPreset = eqPreset,
+                            preampDb = preampDb,
+                            loudnessConfig = loudnessConfig,
+                            dynamicEqConfig = dynamicEqConfig,
+                            declipConfig = declipConfig,
+                            crossfadeSec = crossfadeSec,
+                            onSwitchToJacket = { viewModel.setHeroStageSettingsOverview(false) }
+                        )
+                    } else {
+                        LuxuryJacketStage(
+                            artworkBitmap = artworkBitmap,
+                            onClick = { viewModel.setHeroStageSettingsOverview(true) }
+                        )
+                    }
+                }
+            }
+
+            // 2.5 Simple Mono Toggle + Half-width 2-Button Switcher (モノラル / ナローステレオ)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(AcousticPebbleColors.SurfaceContainerLow.copy(alpha = 0.85f))
+                    .border(1.dp, AcousticPebbleColors.OnSurface.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (monoEnabled) "モノラル化 ON" else "モノラル化 OFF（通常ステレオ）",
+                        color = if (monoEnabled) AcousticPebbleColors.OnSurface else AcousticPebbleColors.OnSurfaceVariant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Switch(
+                        checked = monoEnabled,
+                        onCheckedChange = { DspStateHolder.setMonoEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = AcousticPebbleColors.Primary,
+                            checkedTrackColor = AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.45f)
+                        )
+                    )
+                }
+
+                if (monoEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val isMono = spatialConfig.stageMode == OutputStageMode.PURE_MONO
+                        val isNarrow = spatialConfig.stageMode == OutputStageMode.NARROW_STEREO
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isMono) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.SurfaceContainerLowest)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isMono) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    DspStateHolder.updateSpatialConfig(
+                                        spatialConfig.copy(stageMode = OutputStageMode.PURE_MONO, presetName = "Custom")
+                                    )
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "モノラル",
+                                color = if (isMono) AcousticPebbleColors.OnPrimary else AcousticPebbleColors.OnSurface,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                        "VISUALIZER" -> {
-                            RetroVisualizerDeck(
-                                style = visualizerStyle,
-                                onStyleChange = { viewModel.setVisualizerStyle(it) },
-                                artworkBitmap = artworkBitmap,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        else -> {
-                            LuxuryJacketStage(
-                                artworkBitmap = artworkBitmap,
-                                bassGlow = bassGlow,
-                                declipFlashGlow = declipFlashGlow
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isNarrow) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.SurfaceContainerLowest)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isNarrow) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OutlineVariant,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    DspStateHolder.updateSpatialConfig(
+                                        spatialConfig.copy(stageMode = OutputStageMode.NARROW_STEREO, presetName = "Custom")
+                                    )
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "ナローステレオ",
+                                color = if (isNarrow) AcousticPebbleColors.OnPrimary else AcousticPebbleColors.OnSurface,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -445,24 +500,14 @@ fun NowPlayingScreen(
 @Composable
 private fun LuxuryJacketStage(
     artworkBitmap: Bitmap?,
-    bassGlow: Float,
-    declipFlashGlow: Float = 0f
+    onClick: () -> Unit
 ) {
-    val declipErrorColor = AcousticPebbleColors.Error
-    val jacketBorderBrush = if (declipFlashGlow > 0.04f) {
-        val a = (0.45f + declipFlashGlow * 0.55f).coerceIn(0f, 1f)
-        Brush.linearGradient(
-            listOf(declipErrorColor.copy(alpha = a), AcousticPebbleColors.PrimaryContainer.copy(alpha = a), declipErrorColor.copy(alpha = a))
+    val jacketBorderBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.03f)
         )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.03f)
-            )
-        )
-    }
-    val jacketBorderWidth = if (declipFlashGlow > 0.04f) (1.2f + declipFlashGlow * 1.8f).dp else 1.dp
+    )
 
     Box(
         modifier = Modifier
@@ -478,25 +523,11 @@ private fun LuxuryJacketStage(
                 )
             )
             .border(
-                width = jacketBorderWidth,
+                width = 1.dp,
                 brush = jacketBorderBrush,
                 shape = RoundedCornerShape(32.dp)
             )
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.10f + bassGlow * 0.12f),
-                            AcousticPebbleColors.SurfaceContainerHigh.copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = size.minDimension * 0.52f
-                    ),
-                    radius = size.minDimension * 0.52f,
-                    center = center
-                )
-            }
+            .clickable { onClick() }
             .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -520,6 +551,194 @@ private fun LuxuryJacketStage(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CurrentSettingsOverviewStage(
+    monoEnabled: Boolean,
+    activeAlgo: MonoAlgorithm,
+    spatialConfig: SpatialStageConfig,
+    eqEnabled: Boolean,
+    eqPreset: String,
+    preampDb: Float,
+    loudnessConfig: LoudnessConfig,
+    dynamicEqConfig: DynamicEqConfig,
+    declipConfig: DeclipConfig,
+    crossfadeSec: Float,
+    onSwitchToJacket: () -> Unit
+) {
+    val outputModeTitle = when {
+        !monoEnabled -> "通常ステレオ"
+        spatialConfig.stageMode == OutputStageMode.NARROW_STEREO -> "ナローステレオ"
+        else -> "モノラル"
+    }
+    val outputModeDetail = when {
+        !monoEnabled -> "2ch スルー再生"
+        spatialConfig.stageMode == OutputStageMode.NARROW_STEREO -> "幅 ${spatialConfig.narrowWidthPercent.toInt()}% • ${activeAlgo.badge}"
+        else -> activeAlgo.title
+    }
+
+    val loudnessTitle = when (loudnessConfig.mode) {
+        LoudnessMode.OFF -> "OFF"
+        LoudnessMode.NORMAL_HIFI -> "Hi-Fi 基準"
+        LoudnessMode.NOISY_CAR -> "車載モード"
+    }
+    val loudnessDetail = when (loudnessConfig.mode) {
+        LoudnessMode.OFF -> "正規化なし"
+        LoudnessMode.NORMAL_HIFI -> "目標 ${"%.1f".format(loudnessConfig.normalTargetLufs)} LUFS"
+        LoudnessMode.NOISY_CAR -> "目標 ${"%.1f".format(loudnessConfig.carTargetLufs)} LUFS • ${(loudnessConfig.carCabinIntensity * 100).toInt()}%"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(28.dp))
+            .background(AcousticPebbleColors.SurfaceContainerLowest)
+            .border(1.dp, AcousticPebbleColors.OutlineVariant.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "現在の音質・エフェクト設定",
+                color = AcousticPebbleColors.OnSurface,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "ジャケットへ ›",
+                color = AcousticPebbleColors.PrimaryContainer,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSwitchToJacket() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        // 2x3 Non-scrollable Grid filling the 1-screen stage
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OverviewTile(
+                    label = "出力モード",
+                    value = outputModeTitle,
+                    detail = outputModeDetail,
+                    active = monoEnabled,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                OverviewTile(
+                    label = "10バンド EQ",
+                    value = if (eqEnabled) eqPreset else "OFF",
+                    detail = "プリアンプ ${"%+.1f".format(preampDb)} dB",
+                    active = eqEnabled,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OverviewTile(
+                    label = "ラウドネス",
+                    value = loudnessTitle,
+                    detail = loudnessDetail,
+                    active = loudnessConfig.mode != LoudnessMode.OFF,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                OverviewTile(
+                    label = "空間奥行き",
+                    value = if (spatialConfig.depthEnabled) "ON" else "OFF",
+                    detail = if (spatialConfig.depthEnabled) "奥行き ${(spatialConfig.depthAmount * 100).toInt()}%" else "無効",
+                    active = spatialConfig.depthEnabled,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OverviewTile(
+                    label = "ダイナミックEQ",
+                    value = if (dynamicEqConfig.enabled) dynamicEqConfig.presetName else "OFF",
+                    detail = if (dynamicEqConfig.enabled) "3バンド自動補正" else "無効",
+                    active = dynamicEqConfig.enabled,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                OverviewTile(
+                    label = "波形修復 / 曲間",
+                    value = if (declipConfig.enabled) "修復 ON" else "修復 OFF",
+                    detail = if (crossfadeSec <= 0.1f) "クロスフェード OFF" else "CF ${"%.1f".format(crossfadeSec)} 秒",
+                    active = declipConfig.enabled || crossfadeSec > 0.1f,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewTile(
+    label: String,
+    value: String,
+    detail: String,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) AcousticPebbleColors.SurfaceContainerLow else AcousticPebbleColors.SurfaceContainerLowest)
+            .border(
+                width = 1.dp,
+                color = if (active) AcousticPebbleColors.PrimaryContainer.copy(alpha = 0.40f) else AcousticPebbleColors.OutlineVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            color = AcousticPebbleColors.OnSurfaceVariant,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            color = if (active) AcousticPebbleColors.PrimaryContainer else AcousticPebbleColors.OnSurfaceVariant,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = detail,
+            color = AcousticPebbleColors.OnSurfaceVariant,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

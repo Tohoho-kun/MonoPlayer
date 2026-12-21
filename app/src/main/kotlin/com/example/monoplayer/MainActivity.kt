@@ -68,7 +68,7 @@ fun MonoPlayerAppRoot(
     val playlists by viewModel.playlists.collectAsState()
     val displayConfig by viewModel.displayConfig.collectAsState()
     val statusBanner by viewModel.statusBannerMessage.collectAsState()
-    val activeAlgo by DspStateHolder.algoFlow.collectAsState()
+    val monoEnabled by DspStateHolder.monoEnabledFlow.collectAsState()
     val spatialConfig by DspStateHolder.spatialConfigFlow.collectAsState()
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -137,14 +137,13 @@ fun MonoPlayerAppRoot(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        val stageSuffix = when {
-                            activeAlgo == MonoAlgorithm.STEREO_REF -> ""
-                            spatialConfig.stageMode == OutputStageMode.NARROW_STEREO -> " • NARROW ${spatialConfig.narrowWidthPercent.toInt()}%"
-                            spatialConfig.depthEnabled -> " • Z-DEPTH"
-                            else -> ""
+                        val modeBadge = when {
+                            !monoEnabled -> "STEREO"
+                            spatialConfig.stageMode == OutputStageMode.NARROW_STEREO -> "NARROW ${spatialConfig.narrowWidthPercent.toInt()}%"
+                            else -> "MONO"
                         }
                         Text(
-                            text = "${activeAlgo.badge}$stageSuffix",
+                            text = modeBadge,
                             color = AcousticPebbleColors.PrimaryContainer,
                             fontSize = 10.sp,
                             fontFamily = PlusJakartaSansFamily,

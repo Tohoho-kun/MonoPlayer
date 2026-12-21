@@ -1,11 +1,25 @@
 package com.example.monoplayer.data
 
 import android.content.Context
+import com.example.monoplayer.dsp.DeclipConfig
 import com.example.monoplayer.dsp.DynamicEqConfig
 import com.example.monoplayer.dsp.LoudnessConfig
 import com.example.monoplayer.dsp.SpatialStageConfig
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+@Serializable
+data class DspCoreSettings(
+    val monoEnabled: Boolean = true,
+    val algorithmId: String = "hilbert",
+    val sparkleBlendPercent: Float = 85f,
+    val crossoverFreqHz: Float = 2000f,
+    val preampGainDb: Float = 0f,
+    val eqEnabled: Boolean = true,
+    val eqBands: List<Float> = List(10) { 0f },
+    val eqPresetName: String = "Flat"
+)
 
 class AppPreferencesRepository(context: Context) {
     private val prefs = context.getSharedPreferences("mono_player_prefs", Context.MODE_PRIVATE)
@@ -99,13 +113,30 @@ class AppPreferencesRepository(context: Context) {
         prefs.edit().putFloat("crossfade_sec", sec).apply()
     }
 
-    fun loadVisualizerStyle(): VisualizerStyle {
-        val name = prefs.getString("visualizer_style", VisualizerStyle.RAINY_GLASS_JACKET.name)
-        return VisualizerStyle.entries.find { it.name == name } ?: VisualizerStyle.RAINY_GLASS_JACKET
+    fun loadDspCoreSettings(): DspCoreSettings {
+        val raw = prefs.getString("dsp_core_settings_json", null) ?: return DspCoreSettings()
+        return try {
+            json.decodeFromString<DspCoreSettings>(raw)
+        } catch (_: Exception) {
+            DspCoreSettings()
+        }
     }
 
-    fun saveVisualizerStyle(style: VisualizerStyle) {
-        prefs.edit().putString("visualizer_style", style.name).apply()
+    fun saveDspCoreSettings(settings: DspCoreSettings) {
+        prefs.edit().putString("dsp_core_settings_json", json.encodeToString(settings)).apply()
+    }
+
+    fun loadDeclipConfig(): DeclipConfig {
+        val raw = prefs.getString("declip_config_json", null) ?: return DeclipConfig()
+        return try {
+            json.decodeFromString<DeclipConfig>(raw)
+        } catch (_: Exception) {
+            DeclipConfig()
+        }
+    }
+
+    fun saveDeclipConfig(config: DeclipConfig) {
+        prefs.edit().putString("declip_config_json", json.encodeToString(config)).apply()
     }
 
     fun loadLoudnessConfig(): LoudnessConfig {
