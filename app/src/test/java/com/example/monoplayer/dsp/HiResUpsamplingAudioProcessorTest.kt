@@ -1,7 +1,9 @@
 package com.example.monoplayer.dsp
 
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessingPipeline
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import com.google.common.collect.ImmutableList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -249,6 +251,41 @@ class HiResUpsamplingAudioProcessorTest {
                 sumSq += s * s
             }
             assertTrue("Expected finite RMS > 0", sqrt(sumSq / (frames * 2)) >= 0.0)
+        }
+    }
+
+    @Test
+    fun audioProcessingPipelineConfiguresAndProcessesFloatOutputCleanly() {
+        DspStateHolder.updateHiResConfig(
+            HiResAudioConfig(
+                floatOutputEnabled = true,
+                upsampleTo96kEnabled = true,
+                ultrasonicExtensionEnabled = false
+            )
+        )
+        val pipeline = AudioProcessingPipeline(
+            ImmutableList.of(HiResUpsamplingAudioProcessor(), MonoDspAudioProcessor())
+        )
+        val outFmt = pipeline.configure(AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT))
+        pipeline.flush()
+
+        assertEquals(96_000, outFmt.sampleRate)
+        assertEquals(2, outFmt.channelCount)
+        assertEquals(C.ENCODING_PCM_FLOAT, outFmt.encoding)
+
+        val frames = 512
+        val input = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until frames) {
+            val s = (sin(2.0 * PI * 1000.0 * i / 44_100.0) * 16_000.0).toInt().toShort()
+            input.putShort(s)
+            input.putShort(s)
+        }
+        input.flip()
+        pipeline.queueInput(input)
+        val out = pipeline.getOutput().order(ByteOrder.nativeOrder())
+        assertTrue("Expected float PCM output bytes", out.remaining() > 0 && out.remaining() % 8 == 0)
+        while (out.hasRemaining()) {
+            assertTrue(out.float.isFinite())
         }
     }
 }
