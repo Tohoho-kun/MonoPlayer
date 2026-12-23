@@ -3,6 +3,7 @@ package com.example.monoplayer.data
 import android.content.Context
 import com.example.monoplayer.dsp.DeclipConfig
 import com.example.monoplayer.dsp.DynamicEqConfig
+import com.example.monoplayer.dsp.HiResAudioConfig
 import com.example.monoplayer.dsp.LoudnessConfig
 import com.example.monoplayer.dsp.SpatialStageConfig
 import kotlinx.serialization.Serializable
@@ -190,6 +191,19 @@ class AppPreferencesRepository(context: Context) {
 
     fun saveSpatialConfig(config: SpatialStageConfig) {
         prefs.edit().putString("spatial_stage_config_json", json.encodeToString(config)).apply()
+    }
+
+    fun loadHiResConfig(): HiResAudioConfig {
+        val raw = prefs.getString("hires_audio_config_json", null) ?: return HiResAudioConfig()
+        return try {
+            json.decodeFromString<HiResAudioConfig>(raw)
+        } catch (_: Exception) {
+            HiResAudioConfig()
+        }
+    }
+
+    fun saveHiResConfig(config: HiResAudioConfig) {
+        prefs.edit().putString("hires_audio_config_json", json.encodeToString(config)).apply()
     }
 
     fun loadSyncOffsetMs(): Int = prefs.getInt("audio_sync_offset_ms", 0)

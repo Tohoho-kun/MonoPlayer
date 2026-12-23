@@ -25,10 +25,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.monoplayer.data.PlayerDisplayConfig
+import com.example.monoplayer.dsp.AudioOutputDeviceInspector
 import com.example.monoplayer.dsp.DspStateHolder
 import com.example.monoplayer.dsp.MonoAlgorithm
 import com.example.monoplayer.dsp.OutputStageMode
@@ -38,12 +43,29 @@ import com.example.monoplayer.dsp.SpatialStageConfig
 fun SettingsScreen(
     viewModel: MonoPlayerViewModel
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val displayConfig by viewModel.displayConfig.collectAsState()
     val crossfadeSec by viewModel.crossfadeSec.collectAsState()
     val autoPlayOnBt by viewModel.autoPlayOnBtConnect.collectAsState()
     val syncOffsetMs by DspStateHolder.syncOffsetMsFlow.collectAsState()
     val activeAlgo by DspStateHolder.algoFlow.collectAsState()
     val spatialConfig by DspStateHolder.spatialConfigFlow.collectAsState()
+    val hiResConfig by DspStateHolder.hiResConfigFlow.collectAsState()
+    val activeOutputFormat by DspStateHolder.activeOutputFormatFlow.collectAsState()
+
+    var outputDevice by remember {
+        mutableStateOf(AudioOutputDeviceInspector.inspectActiveOutputDevice(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                outputDevice = AudioOutputDeviceInspector.inspectActiveOutputDevice(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val autoLeadMs = DspStateHolder.syncBuffer.autoBufferLeadMs
     val totalDelayMs = DspStateHolder.syncBuffer.getTotalDelayMs()
@@ -722,7 +744,168 @@ fun SettingsScreen(
             )
         }
 
-        // 7. 設定のリセット
+        // 7. ハイレゾ出力 ＆ 96kHz アップサンプリング
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardBg)
+                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ハイレゾ出力 ＆ 96kHz アップサンプリング",
+                        color = AcousticPebbleColors.OnSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            activeHelpItem = SettingHelpItem(
+                                title = "ハイレゾ出力・96kHz 補間・超音波補間",
+                                description = "【ハイレゾ出力 (32-bit Float)】\n24-bit/32-bit 音源を 16-bit へ切り捨てず、32-bit Float の高精度で出力します。\n\n【96kHz 高品質アップサンプリング】\n44.1kHz/48kHz 音源を Kaiser 窓付き Sinc ポリフェーズ補間（32タップ）で 96kHz へ変換し、OS 側リサンプラーを回避しながら全 DSP を 96kHz で動作させます。ネイティブ 96kHz 以上の音源は自動でスルーします。\n\n【超音波・高域倍音補間 (20〜40kHz)】\n96kHz 時に 10〜19.5kHz から穏やかな倍音を生成し 20〜40kHz 帯へ控えめに付加します（実験的体験機能）。\n\n※Galaxy Buds3 Pro では Galaxy Wearable の「超高音質オーディオ (UHQ)」が ON の場合、SSC UHQ 96kHz/24bit で伝送されます。"
+                            )
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "ヘルプ",
+                            tint = AcousticPebbleColors.OnSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        outputDevice = AudioOutputDeviceInspector.inspectActiveOutputDevice(context)
+                    },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "出力デバイス情報を更新",
+                        tint = gold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AcousticPebbleColors.SurfaceContainerLowest)
+                    .border(1.dp, AcousticPebbleColors.SurfaceContainerHigh, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "出力先: ${outputDevice.name} (${outputDevice.typeLabel})",
+                    color = AcousticPebbleColors.OnSurface,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "対応: ${outputDevice.maxSampleRateLabel} • ${outputDevice.formatsLabel}",
+                    color = AcousticPebbleColors.OnSurfaceVariant,
+                    fontSize = 10.sp
+                )
+                if (activeOutputFormat.isNotBlank()) {
+                    Text(
+                        text = "現在の経路: $activeOutputFormat",
+                        color = gold,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            SettingSwitchRow(
+                label = "ハイレゾ出力 (32-bit Float)",
+                checked = hiResConfig.floatOutputEnabled,
+                onToggle = { enabled ->
+                    DspStateHolder.updateHiResConfig(
+                        hiResConfig.copy(
+                            floatOutputEnabled = enabled,
+                            upsampleTo96kEnabled = if (!enabled) false else hiResConfig.upsampleTo96kEnabled,
+                            ultrasonicExtensionEnabled = if (!enabled) false else hiResConfig.ultrasonicExtensionEnabled
+                        )
+                    )
+                }
+            )
+
+            SettingSwitchRow(
+                label = "96kHz 高品質アップサンプリング (Kaiser-Sinc)",
+                checked = hiResConfig.upsampleTo96kEnabled,
+                onToggle = { enabled ->
+                    DspStateHolder.updateHiResConfig(
+                        hiResConfig.copy(
+                            floatOutputEnabled = if (enabled) true else hiResConfig.floatOutputEnabled,
+                            upsampleTo96kEnabled = enabled,
+                            ultrasonicExtensionEnabled = if (!enabled) false else hiResConfig.ultrasonicExtensionEnabled
+                        )
+                    )
+                }
+            )
+
+            if (hiResConfig.upsampleTo96kEnabled) {
+                SettingSwitchRow(
+                    label = "超音波・高域倍音補間 (20kHz〜40kHz)",
+                    checked = hiResConfig.ultrasonicExtensionEnabled,
+                    onToggle = { enabled ->
+                        DspStateHolder.updateHiResConfig(
+                            hiResConfig.copy(ultrasonicExtensionEnabled = enabled)
+                        )
+                    }
+                )
+
+                if (hiResConfig.ultrasonicExtensionEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "超音波補間強度",
+                                color = AcousticPebbleColors.OnSurface,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "${(hiResConfig.ultrasonicStrength * 100).toInt()}%",
+                                color = gold,
+                                fontSize = 11.sp,
+                                fontFamily = PlusJakartaSansFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = hiResConfig.ultrasonicStrength,
+                            onValueChange = {
+                                DspStateHolder.updateHiResConfig(
+                                    hiResConfig.copy(ultrasonicStrength = it)
+                                )
+                            },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = gold,
+                                activeTrackColor = gold
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 8. 設定のリセット
         Row(
             modifier = Modifier
                 .fillMaxWidth()
