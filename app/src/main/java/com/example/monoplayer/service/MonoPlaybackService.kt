@@ -20,7 +20,10 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -147,6 +150,15 @@ class MonoPlaybackService : MediaSessionService() {
 
         val hiResUpsampler = HiResUpsamplingAudioProcessor()
         val dspProcessor = MonoDspAudioProcessor()
+        val processorChain = object : AudioProcessorChain {
+            private val processors = arrayOf<AudioProcessor>(hiResUpsampler, dspProcessor)
+            override fun getAudioProcessors(): Array<AudioProcessor> = processors
+            override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters =
+                playbackParameters
+            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+            override fun getMediaDuration(playoutDuration: Long): Long = playoutDuration
+            override fun getSkippedOutputFrameCount(): Long = 0L
+        }
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -155,9 +167,9 @@ class MonoPlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(hiResUpsampler, dspProcessor))
+                    .setAudioProcessorChain(processorChain)
                     .build()
             }
         }
