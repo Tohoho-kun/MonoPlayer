@@ -123,9 +123,7 @@ class MonoDspAudioProcessor : AudioProcessor {
     private val nativeMetrics = FloatArray(2)
 
     override fun configure(inputAudioFormat: AudioFormat): AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
-            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
-        ) {
+        if (!HiResUpsamplingAudioProcessor.isSupportedEncoding(inputAudioFormat.encoding)) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         this.inputAudioFormat = inputAudioFormat
@@ -153,8 +151,19 @@ class MonoDspAudioProcessor : AudioProcessor {
             }
         }
 
-        // Always output 2ch 16-bit PCM (identical channels for the mono algorithms).
-        this.outputAudioFormat = AudioFormat(inputAudioFormat.sampleRate, 2, C.ENCODING_PCM_16BIT)
+        val outIsFloat = DspStateHolder.hiResConfig.floatOutputEnabled
+        val outEncoding = if (outIsFloat) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
+        this.outputAudioFormat = AudioFormat(inputAudioFormat.sampleRate, 2, outEncoding)
+        val sourceSr = if (DspStateHolder.lastInputSampleRateHz > 0) {
+            DspStateHolder.lastInputSampleRateHz
+        } else {
+            inputAudioFormat.sampleRate
+        }
+        DspStateHolder.updateActiveAudioFormat(
+            inputSr = sourceSr,
+            outputSr = inputAudioFormat.sampleRate,
+            isFloat = outIsFloat
+        )
         return outputAudioFormat
     }
 
@@ -238,12 +247,14 @@ class MonoDspAudioProcessor : AudioProcessor {
         if (!inputBuffer.hasRemaining()) return
 
         val inChannels = inputAudioFormat.channelCount
-        val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
-        val bytesPerSample = if (isFloat) 4 else 2
-        val frameSize = inChannels * bytesPerSample
+        val inEncoding = inputAudioFormat.encoding
+        val inBytesPerSample = HiResUpsamplingAudioProcessor.bytesPerSample(inEncoding)
+        val frameSize = inChannels * inBytesPerSample
         val numFrames = inputBuffer.remaining() / frameSize
 
-        val outBytesNeeded = numFrames * 4
+        val outIsFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val outBytesPerSample = if (outIsFloat) 4 else 2
+        val outBytesNeeded = numFrames * 2 * outBytesPerSample
         if (internalBuffer.capacity() < outBytesNeeded) {
             internalBuffer = ByteBuffer.allocateDirect(outBytesNeeded).order(ByteOrder.nativeOrder())
         } else {
@@ -274,10 +285,8 @@ class MonoDspAudioProcessor : AudioProcessor {
             val outFloats = numFrames * 2
             if (pipelineOutBuf.size < outFloats) pipelineOutBuf = FloatArray(outFloats)
 
-            if (isFloat) {
-                for (i in 0 until inFloats) pipelineInBuf[i] = inputBuffer.float
-            } else {
-                for (i in 0 until inFloats) pipelineInBuf[i] = inputBuffer.short / 32768f
+            for (i in 0 until inFloats) {
+                pipelineInBuf[i] = HiResUpsamplingAudioProcessor.readNormalizedSample(inputBuffer, inEncoding)
             }
 
             val declipCfg = DspStateHolder.declipConfig
@@ -359,8 +368,8 @@ class MonoDspAudioProcessor : AudioProcessor {
 
             for (i in 0 until outFloats) {
                 val s = pipelineOutBuf[i]
-                if (isFloat) {
-                    internalBuffer.putFloat(s)
+                if (outIsFloat) {
+                    internalBuffer.putFloat(s.coerceIn(-1f, 1f))
                 } else {
                     internalBuffer.putShort((s.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
                 }
@@ -383,16 +392,14 @@ class MonoDspAudioProcessor : AudioProcessor {
         val alphaLP = (1.0f / sr) / (rc + 1.0f / sr)
 
         for (frame in 0 until numFrames) {
-            val rawL: Float
-            val rawR: Float
-            if (isFloat) {
-                rawL = inputBuffer.float
-                rawR = if (inChannels > 1) inputBuffer.float else rawL
-                for (ch in 2 until inChannels) inputBuffer.float
+            val rawL = HiResUpsamplingAudioProcessor.readNormalizedSample(inputBuffer, inEncoding)
+            val rawR = if (inChannels > 1) {
+                HiResUpsamplingAudioProcessor.readNormalizedSample(inputBuffer, inEncoding)
             } else {
-                rawL = inputBuffer.short / 32768f
-                rawR = if (inChannels > 1) inputBuffer.short / 32768f else rawL
-                for (ch in 2 until inChannels) inputBuffer.short
+                rawL
+            }
+            for (ch in 2 until inChannels) {
+                HiResUpsamplingAudioProcessor.readNormalizedSample(inputBuffer, inEncoding)
             }
 
             // Real-time Anti-Clipping Reconstruction & De-Clicking
@@ -541,8 +548,13 @@ class MonoDspAudioProcessor : AudioProcessor {
                 visWaveWriteIdx = (visWaveWriteIdx + 1) and 127
             }
 
-            internalBuffer.putShort((outL * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
-            internalBuffer.putShort((outR * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+            if (outIsFloat) {
+                internalBuffer.putFloat(outL.coerceIn(-1f, 1f))
+                internalBuffer.putFloat(outR.coerceIn(-1f, 1f))
+            } else {
+                internalBuffer.putShort((outL * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+                internalBuffer.putShort((outR * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+            }
         }
 
         internalBuffer.flip()

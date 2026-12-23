@@ -36,6 +36,7 @@ import com.example.monoplayer.data.LibraryScanner
 import com.example.monoplayer.data.RepeatScopeMode
 import com.example.monoplayer.data.TrackItem
 import com.example.monoplayer.dsp.DspStateHolder
+import com.example.monoplayer.dsp.HiResUpsamplingAudioProcessor
 import com.example.monoplayer.dsp.MonoDspAudioProcessor
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -144,6 +145,7 @@ class MonoPlaybackService : MediaSessionService() {
         prefsRepo = AppPreferencesRepository(this)
         DspStateHolder.initializeFromPreferences(this)
 
+        val hiResUpsampler = HiResUpsamplingAudioProcessor()
         val dspProcessor = MonoDspAudioProcessor()
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -153,9 +155,9 @@ class MonoPlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(dspProcessor))
+                    .setAudioProcessors(arrayOf(hiResUpsampler, dspProcessor))
                     .build()
             }
         }
@@ -269,6 +271,27 @@ class MonoPlaybackService : MediaSessionService() {
         mainHandler.post(syncClockRunnable)
 
         registerBluetoothAutoPlayMonitor()
+
+        serviceScope.launch {
+            var lastFormatKey: Pair<Boolean, Boolean>? = null
+            DspStateHolder.hiResConfigFlow.collect { cfg ->
+                val key = cfg.floatOutputEnabled to cfg.upsampleTo96kEnabled
+                val prev = lastFormatKey
+                lastFormatKey = key
+                if (prev != null && prev != key) {
+                    val p = player ?: return@collect
+                    if (p.mediaItemCount > 0) {
+                        val index = p.currentMediaItemIndex
+                        val pos = p.currentPosition.coerceAtLeast(0L)
+                        val playWhenReady = p.playWhenReady
+                        p.stop()
+                        p.seekTo(index, pos)
+                        p.prepare()
+                        p.playWhenReady = playWhenReady
+                    }
+                }
+            }
+        }
     }
 
     private fun preloadPersistedQueueIntoPlayerIfIdle(exoPlayer: ExoPlayer) {

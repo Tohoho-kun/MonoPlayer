@@ -248,3 +248,15 @@ data class DeclipConfig(
     val maxReconstructRatio: Float = 1.50f // 1.1 .. 2.0
 )
 
+/**
+ * Configuration for Hi-Res 32-bit Float output, 96kHz Kaiser-Sinc upsampling,
+ * and optional ultrasonic harmonic extension (20kHz - 40kHz).
+ */
+@Serializable
+data class HiResAudioConfig(
+    val floatOutputEnabled: Boolean = false,
+    val upsampleTo96kEnabled: Boolean = false,
+    val ultrasonicExtensionEnabled: Boolean = false,
+    val ultrasonicStrength: Float = 0.35f // 0.0 .. 1.0
+)
+

@@ -64,6 +64,12 @@ object DspStateHolder {
     @Volatile var loudnessConfig: LoudnessConfig = LoudnessConfig()
     @Volatile var dynamicEqConfig: DynamicEqConfig = DynamicEqConfig()
     @Volatile var spatialConfig: SpatialStageConfig = SpatialStageConfig()
+    @Volatile var hiResConfig: HiResAudioConfig = HiResAudioConfig()
+
+    @Volatile var lastInputSampleRateHz: Int = 0
+    @Volatile var activeInputSampleRateHz: Int = 0
+    @Volatile var activeOutputSampleRateHz: Int = 0
+    @Volatile var activeOutputIsFloat: Boolean = false
 
     val declipProcessor = DeclipProcessor(48000)
     val stereoDepth = StereoDepthProcessor(48000)
@@ -113,6 +119,12 @@ object DspStateHolder {
 
     private val _spatialConfigFlow = MutableStateFlow(SpatialStageConfig())
     val spatialConfigFlow: StateFlow<SpatialStageConfig> = _spatialConfigFlow.asStateFlow()
+
+    private val _hiResConfigFlow = MutableStateFlow(HiResAudioConfig())
+    val hiResConfigFlow: StateFlow<HiResAudioConfig> = _hiResConfigFlow.asStateFlow()
+
+    private val _activeOutputFormatFlow = MutableStateFlow("")
+    val activeOutputFormatFlow: StateFlow<String> = _activeOutputFormatFlow.asStateFlow()
 
     @Synchronized
     fun initializeFromPreferences(context: Context) {
@@ -169,6 +181,12 @@ object DspStateHolder {
         val spatial = repo.loadSpatialConfig()
         spatialConfig = spatial
         _spatialConfigFlow.value = spatial
+
+        val hiRes = repo.loadHiResConfig().let {
+            it.copy(ultrasonicStrength = it.ultrasonicStrength.coerceIn(0f, 1f))
+        }
+        hiResConfig = hiRes
+        _hiResConfigFlow.value = hiRes
 
         val offset = repo.loadSyncOffsetMs().coerceIn(-200, 600)
         syncBuffer.manualSyncOffsetMs = offset
@@ -312,6 +330,43 @@ object DspStateHolder {
         prefsRepo?.saveSyncOffsetMs(clamped)
     }
 
+    fun updateHiResConfig(config: HiResAudioConfig) {
+        val sanitized = config.copy(
+            ultrasonicStrength = if (config.ultrasonicStrength.isFinite()) {
+                config.ultrasonicStrength.coerceIn(0f, 1f)
+            } else {
+                0.35f
+            }
+        )
+        hiResConfig = sanitized
+        _hiResConfigFlow.value = sanitized
+        prefsRepo?.saveHiResConfig(sanitized)
+    }
+
+    fun updateActiveAudioFormat(inputSr: Int, outputSr: Int, isFloat: Boolean) {
+        activeInputSampleRateHz = inputSr
+        activeOutputSampleRateHz = outputSr
+        activeOutputIsFloat = isFloat
+        val formatLabel = if (isFloat) "32-bit Float" else "16-bit PCM"
+        val inLabel = formatKhz(inputSr)
+        val outLabel = formatKhz(outputSr)
+        _activeOutputFormatFlow.value = if (inputSr > 0 && inputSr != outputSr) {
+            "$inLabel → $outLabel / $formatLabel"
+        } else if (outputSr > 0) {
+            "$outLabel / $formatLabel"
+        } else {
+            ""
+        }
+    }
+
+    private fun formatKhz(hz: Int): String {
+        return if (hz % 1000 == 0) {
+            "${hz / 1000} kHz"
+        } else {
+            String.format(java.util.Locale.US, "%.1f kHz", hz / 1000.0)
+        }
+    }
+
     fun resetDspSettingsToDefaults() {
         monoEnabled = true
         _monoEnabledFlow.value = true
@@ -342,6 +397,7 @@ object DspStateHolder {
         updateSpatialConfig(
             SpatialStageConfig.PRESETS.getValue("Mono Z-Depth (標準・前後立体)")
         )
+        updateHiResConfig(HiResAudioConfig())
         setManualSyncOffsetMs(0)
     }
 
