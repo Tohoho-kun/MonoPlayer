@@ -12,6 +12,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -29,18 +30,22 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
-import androidx.media3.session.MediaSessionService
 import com.example.monoplayer.MainActivity
 import com.example.monoplayer.data.AppPreferencesRepository
 import com.example.monoplayer.data.ArtworkLoader
 import com.example.monoplayer.data.LibraryScanner
+import com.example.monoplayer.data.Playlist
 import com.example.monoplayer.data.RepeatScopeMode
 import com.example.monoplayer.data.TrackItem
 import com.example.monoplayer.dsp.DspStateHolder
 import com.example.monoplayer.dsp.HiResUpsamplingAudioProcessor
 import com.example.monoplayer.dsp.MonoDspAudioProcessor
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -49,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * OS-Integrated MediaSessionService for Android:
@@ -59,9 +65,9 @@ import kotlinx.coroutines.launch
  * - Injects [MonoDspAudioProcessor] directly into ExoPlayer's [DefaultAudioSink] pipeline.
  */
 @OptIn(UnstableApi::class)
-class MonoPlaybackService : MediaSessionService() {
+class MonoPlaybackService : MediaLibraryService() {
 
-    private var mediaSession: MediaSession? = null
+    private var mediaLibrarySession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var trackedFlushGen = -1
@@ -233,7 +239,186 @@ class MonoPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val sessionCallback = object : MediaSession.Callback {
+        val sessionCallback = object : MediaLibrarySession.Callback {
+            override fun onGetLibraryRoot(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<MediaItem>> {
+                val rootExtras = Bundle().apply {
+                    putInt(
+                        MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                        MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                    )
+                    putInt(
+                        MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
+                        MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                    )
+                }
+                val responseParams = LibraryParams.Builder().setExtras(rootExtras).build()
+                return Futures.immediateFuture(
+                    LibraryResult.ofItem(AutoMediaLibraryTree.rootItem(), responseParams)
+                )
+            }
+
+            override fun onGetChildren(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                parentId: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, playlists) = loadLibraryTracksAndPlaylists()
+                        val children = AutoMediaLibraryTree.getChildren(
+                            parentId = parentId,
+                            tracks = tracks,
+                            playlists = playlists,
+                            page = page,
+                            pageSize = pageSize
+                        )
+                        future.set(LibraryResult.ofItemList(ImmutableList.copyOf(children), params))
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
+            override fun onGetItem(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                mediaId: String
+            ): ListenableFuture<LibraryResult<MediaItem>> {
+                val future = SettableFuture.create<LibraryResult<MediaItem>>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, playlists) = loadLibraryTracksAndPlaylists()
+                        val item = AutoMediaLibraryTree.getItem(mediaId, tracks, playlists)
+                        if (item != null) {
+                            future.set(LibraryResult.ofItem(item, null))
+                        } else {
+                            future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                        }
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
+            override fun onSearch(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<Void>> {
+                val future = SettableFuture.create<LibraryResult<Void>>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, _) = loadLibraryTracksAndPlaylists()
+                        val results = AutoMediaLibraryTree.search(query, tracks, 0, Int.MAX_VALUE)
+                        session.notifySearchResultChanged(browser, query, results.size, params)
+                        future.set(LibraryResult.ofVoid(params))
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
+            override fun onGetSearchResult(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, _) = loadLibraryTracksAndPlaylists()
+                        val results = AutoMediaLibraryTree.search(query, tracks, page, pageSize)
+                        future.set(LibraryResult.ofItemList(ImmutableList.copyOf(results), params))
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
+            override fun onSetMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long
+            ): ListenableFuture<MediaItemsWithStartPosition> {
+                if (mediaItems.isNotEmpty() && mediaItems.all { it.localConfiguration != null }) {
+                    return Futures.immediateFuture(
+                        MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                    )
+                }
+                val targetId = mediaItems.getOrNull(startIndex)?.mediaId
+                    ?: mediaItems.firstOrNull()?.mediaId
+                    ?: return Futures.immediateFuture(
+                        MediaItemsWithStartPosition(emptyList(), 0, 0L)
+                    )
+                val future = SettableFuture.create<MediaItemsWithStartPosition>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, playlists) = loadLibraryTracksAndPlaylists()
+                        val resolved = AutoMediaLibraryTree.resolvePlaybackQueue(targetId, tracks, playlists)
+                        if (resolved != null) {
+                            future.set(MediaItemsWithStartPosition(resolved.first, resolved.second, 0L))
+                        } else {
+                            future.set(MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                        }
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>
+            ): ListenableFuture<MutableList<MediaItem>> {
+                if (mediaItems.all { it.localConfiguration != null }) {
+                    return Futures.immediateFuture(mediaItems)
+                }
+                val future = SettableFuture.create<MutableList<MediaItem>>()
+                serviceScope.launch {
+                    try {
+                        val (tracks, _) = loadLibraryTracksAndPlaylists()
+                        val byId = tracks.associateBy { it.id }
+                        val resolved = mediaItems.map { item ->
+                            if (item.localConfiguration != null) {
+                                item
+                            } else {
+                                val trackId = item.mediaId.substringAfterLast("|")
+                                val track = byId[trackId] ?: byId[item.mediaId]
+                                if (track != null) {
+                                    AutoMediaLibraryTree.buildPlayableMediaItem(track, item.mediaId)
+                                } else {
+                                    item
+                                }
+                            }
+                        }.toMutableList()
+                        future.set(resolved)
+                    } catch (e: Exception) {
+                        future.setException(e)
+                    }
+                }
+                return future
+            }
+
             override fun onPlaybackResumption(
                 mediaSession: MediaSession,
                 controller: MediaSession.ControllerInfo
@@ -272,10 +457,9 @@ class MonoPlaybackService : MediaSessionService() {
             }
         }
 
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        mediaLibrarySession = MediaLibrarySession.Builder(this, exoPlayer, sessionCallback)
             .setSessionActivity(sessionActivityIntent)
             .setBitmapLoader(ArtBitmapLoader(this))
-            .setCallback(sessionCallback)
             .build()
 
         player = exoPlayer
@@ -416,8 +600,23 @@ class MonoPlaybackService : MediaSessionService() {
         }, 450L)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
+    private suspend fun loadLibraryTracksAndPlaylists(): Pair<List<TrackItem>, List<Playlist>> =
+        withContext(Dispatchers.IO) {
+            var tracks = prefsRepo.loadCachedLibraryTracks()
+            if (tracks.isEmpty()) {
+                tracks = LibraryScanner.scanAllSources(
+                    context = this@MonoPlaybackService,
+                    safFolderUris = prefsRepo.loadSafFolders(),
+                    customAliasMap = prefsRepo.loadCustomArtistAliases()
+                )
+            }
+            val demoIds = tracks.filter { it.isDemoTrack }.map { it.id }
+            val playlists = prefsRepo.loadPlaylists(demoIds)
+            tracks to playlists
+        }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        return mediaLibrarySession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -442,11 +641,11 @@ class MonoPlaybackService : MediaSessionService() {
         } catch (_: Exception) {
         }
         serviceScope.cancel()
-        mediaSession?.run {
+        mediaLibrarySession?.run {
             prefsRepo.saveLastPlaybackPositionMs(player.currentPosition.coerceAtLeast(0L))
             player.release()
             release()
-            mediaSession = null
+            mediaLibrarySession = null
         }
         player = null
         super.onDestroy()

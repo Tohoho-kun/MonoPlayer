@@ -22,6 +22,7 @@ object ArtworkLoader {
     private val cache = object : LruCache<String, Bitmap>(32) {}
 
     private const val SCHEME = "monoplayer-art"
+    const val CONTENT_AUTHORITY = "com.example.monoplayer.artwork"
 
     /**
      * Lightweight artwork reference stored in MediaItem metadata. The playback service resolves it lazily
@@ -38,8 +39,26 @@ object ArtworkLoader {
             .appendQueryParameter("demo", if (track.isDemoTrack) "1" else "0")
             .build()
 
+    /**
+     * Content URI served by [com.example.monoplayer.service.ArtworkContentProvider] so external hosts
+     * like Android Auto can fetch artwork reliably across process boundaries.
+     */
+    fun contentArtworkUriFor(track: TrackItem): Uri =
+        Uri.Builder()
+            .scheme("content")
+            .authority(CONTENT_AUTHORITY)
+            .appendPath("art")
+            .appendQueryParameter("id", track.id)
+            .appendQueryParameter("src", track.uriString)
+            .appendQueryParameter("album", track.album)
+            .appendQueryParameter("artist", track.canonicalArtistName)
+            .appendQueryParameter("demo", if (track.isDemoTrack) "1" else "0")
+            .build()
+
     fun trackFromArtworkUri(uri: Uri): TrackItem? {
-        if (uri.scheme != SCHEME) return null
+        val isInternal = uri.scheme == SCHEME
+        val isContent = uri.scheme == "content" && uri.authority == CONTENT_AUTHORITY
+        if (!isInternal && !isContent) return null
         return TrackItem(
             id = uri.getQueryParameter("id") ?: return null,
             uriString = uri.getQueryParameter("src") ?: "",
